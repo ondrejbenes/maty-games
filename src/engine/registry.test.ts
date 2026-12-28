@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registry, MinigameRegistry } from './registry';
+import { SIDE_KEYS, buildControlsHint, getControlRows, getGameSideKeys, gameUsesRoundLength } from './config';
 import type { MinigameDefinition, PlayerId } from './types';
 
 const fakeGame = (id: string): MinigameDefinition => ({
@@ -15,6 +16,8 @@ const fakeGame = (id: string): MinigameDefinition => ({
   },
   create: () => ({ pause() {}, resume() {}, destroy() {} }),
 });
+
+const HEROES: PlayerId[] = ['mario', 'luigi', 'peach', 'daisy'];
 
 describe('MinigameRegistry', () => {
   it('registers, lists in order and looks up by id', () => {
@@ -44,40 +47,102 @@ describe('MinigameRegistry', () => {
 });
 
 describe('app registry', () => {
-  it('registers the platformer stub exactly once', () => {
+  it('registers platformer first (default) and little-houses second, with unique ids', () => {
     const list = registry.list();
-    expect(list.map((game) => game.id)).toEqual([...new Set(list.map((game) => game.id))]);
-    const game = registry.get('platformer');
-    expect(game).toBeDefined();
-    expect(game?.title.length).toBeGreaterThan(0);
-    expect(game?.tagline.length).toBeGreaterThan(0);
-    expect(game?.description.length).toBeGreaterThan(0);
+    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses']);
+    expect(new Set(list.map((game) => game.id)).size).toBe(list.length);
+    expect(registry.has('platformer')).toBe(true);
+    expect(registry.has('little-houses')).toBe(true);
+    for (const game of list) {
+      expect(game.title.length).toBeGreaterThan(0);
+      expect(game.tagline.length).toBeGreaterThan(0);
+      expect(game.description.length).toBeGreaterThan(0);
+      expect(typeof game.create).toBe('function');
+    }
   });
 
-  it('gives every hero the shared Move/Jump labels and a unique attack verb', () => {
+  it('leaves the platformer metadata untouched: round length on, default side keys, Jump + unique attack verbs', () => {
     const game = registry.get('platformer');
     expect(game).toBeDefined();
     if (!game) return;
+    expect(game.title).toBe('Block Bros. Brawl');
+    expect(game.usesRoundLength).toBeUndefined();
+    expect(gameUsesRoundLength(game)).toBe(true);
+    expect(game.sideKeys).toBeUndefined();
+    expect(getGameSideKeys(game.sideKeys)).toEqual(SIDE_KEYS);
     const controls = game.controls;
-    const heroes: PlayerId[] = ['mario', 'luigi', 'peach', 'daisy'];
-    expect(Object.keys(controls).sort()).toEqual([...heroes].sort());
-    for (const hero of heroes) {
-      const row = controls[hero];
-      expect(row.move).toBe('Move');
-      expect(row.jump).toBe('Jump');
-      expect(row.attack.length).toBeGreaterThan(0);
+    expect(Object.keys(controls).sort()).toEqual([...HEROES].sort());
+    for (const hero of HEROES) {
+      expect(controls[hero].move).toBe('Move');
+      expect(controls[hero].jump).toBe('Jump');
+      expect(controls[hero].attack.length).toBeGreaterThan(0);
     }
-    const attacks = heroes.map((hero) => controls[hero].attack);
-    expect(new Set(attacks).size).toBe(4);
+    expect(new Set(HEROES.map((hero) => controls[hero].attack)).size).toBe(4);
   });
 
-  it('exposes per-hero action labels for all four heroes', () => {
-    const controls = registry.get('platformer')?.controls;
-    expect(controls).toEqual({
+  it('exposes platformer per-hero action labels for all four heroes', () => {
+    expect(registry.get('platformer')?.controls).toEqual({
       mario: { move: 'Move', jump: 'Jump', attack: 'Sword' },
       luigi: { move: 'Move', jump: 'Jump', attack: 'Power Glove' },
       peach: { move: 'Move', jump: 'Jump', attack: 'Heart Wand' },
       daisy: { move: 'Move', jump: 'Jump', attack: 'Flower Hammer' },
     });
+  });
+
+  it('registers Little Houses with kid-friendly metadata and opts out of the round length', () => {
+    const game = registry.get('little-houses');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.title).toBe('Little Houses');
+    expect(game.usesRoundLength).toBe(false);
+    expect(gameUsesRoundLength(game)).toBe(false);
+    expect(gameUsesRoundLength(registry.get('platformer'))).toBe(true);
+    expect(game.tagline.toLowerCase()).toContain('red mushroom');
+    expect(game.tagline.toLowerCase()).toContain('shiitake');
+    for (const word of ['houses', 'shiitake', 'red mushroom', 'points']) {
+      expect(game.description.toLowerCase()).toContain(word);
+    }
+  });
+
+  it('gives Little Houses 4-way side keys with no jump row and Knock / Swat for all four heroes', () => {
+    const game = registry.get('little-houses');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.sideKeys).toEqual({
+      left: { move: 'W A S D', jump: '', attack: 'F' },
+      right: { move: '← ↑ ↓ →', jump: '', attack: 'Num 0' },
+    });
+    expect(Object.keys(game.controls).sort()).toEqual([...HEROES].sort());
+    for (const hero of HEROES) {
+      expect(game.controls[hero]).toEqual({ move: 'Move', jump: '', attack: 'Knock / Swat' });
+    }
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(keys.left).toEqual({ move: 'W A S D', jump: '', attack: 'F' });
+    expect(keys.right).toEqual({ move: '← ↑ ↓ →', jump: '', attack: 'Num 0' });
+    // SIDE_KEYS is never mutated by the override merge.
+    expect(SIDE_KEYS).toEqual({
+      left: { move: 'A / D', jump: 'W', attack: 'F' },
+      right: { move: '← / →', jump: '↑', attack: 'Num 0' },
+    });
+  });
+
+  it('renders two lobby rows per active Little Houses hero (Move + Knock / Swat, no Jump)', () => {
+    const game = registry.get('little-houses')!;
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(getControlRows(keys.left, game.controls.mario)).toEqual([
+      { slot: 'move', keys: 'W A S D', action: 'Move' },
+      { slot: 'attack', keys: 'F', action: 'Knock / Swat' },
+    ]);
+    expect(getControlRows(keys.right, game.controls.daisy)).toEqual([
+      { slot: 'move', keys: '← ↑ ↓ →', action: 'Move' },
+      { slot: 'attack', keys: 'Num 0', action: 'Knock / Swat' },
+    ]);
+    expect(getControlRows(SIDE_KEYS.left, game.controls.peach)).toEqual([
+      { slot: 'move', keys: 'A / D', action: 'Move' },
+      { slot: 'attack', keys: 'F', action: 'Knock / Swat' },
+    ]);
+    expect(buildControlsHint(keys, game.controls.peach, game.controls.luigi)).toBe(
+      'P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.',
+    );
   });
 });
