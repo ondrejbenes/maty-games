@@ -4,15 +4,17 @@ import {
   COLS,
   CONTACT_WINDUP_MS,
   DOOR,
+  DOOR_OPEN_MS,
   FIGHT_END_MS,
   FIGHT_MS,
   HOUSE_COUNT,
   HOUSES,
   INTRO_MS,
-  KNOCK_LOCK_MS,
+  KNOCK_HOP_MS,
   KNOCK_RADIUS,
   LOTS,
   MAX_HP,
+  NO_KNOCK_MS,
   OBSTACLES,
   PHASE_MS,
   PICK_MS,
@@ -41,26 +43,28 @@ import {
   applyRedFound,
   applyRedWipe,
   applyShiitakeKill,
-  autoKnockSide,
   buildHud,
+  canKnock,
+  collectOpenedHouses,
   contactProgress,
   detourPlan,
+  finderFor,
   getHouse,
   heroInput,
   heroMap,
   hudTimeForPhase,
   initialHud,
-  knockOutcome,
   moveVector,
   moveWithCollision,
   nearestClearedHouse,
   nearestKnockableHouse,
   nextFacing,
   nextRound,
+  noKnocks,
   nudgeToWalkable,
   phaseChipText,
-  pickRandomUncleared,
   pickRedHouse,
+  pickStatusText,
   playerSpawn,
   positionFree,
   randomShiitakeCount,
@@ -69,8 +73,11 @@ import {
   redSquishedReason,
   redWanderBounds,
   resolveAction,
+  resolvePickOutcome,
   resolveSeason,
+  rollShiitakeCounts,
   seasonTagline,
+  shouldOpenDoors,
   shiitakeHp,
   shiitakeKillPoints,
   sideInput,
@@ -78,6 +85,7 @@ import {
   targetInSwatRange,
   targetsInSwatRange,
   validateTownLayout,
+  type KnockState,
 } from './rules';
 
 /** Deterministic LCG so shuffled spawn picks are repeatable. */
@@ -304,33 +312,132 @@ describe('red house & knocking', () => {
     expect(resolveAction('redBonus', house.doorX, house.doorY, cleared)).toEqual({ kind: 'none' });
   });
 
-  it('locks the knock beat for 450 ms before fight or red starts', () => {
-    expect(KNOCK_LOCK_MS).toBe(450);
-    expect(knockOutcome(true)).toBe('red');
-    expect(knockOutcome(false)).toBe('fight');
+  it('uses a 450 ms doors-open beat and a 700 ms no-knock beat', () => {
+    expect(DOOR_OPEN_MS).toBe(450);
+    expect(PHASE_MS.knock).toBe(DOOR_OPEN_MS);
+    expect(KNOCK_HOP_MS).toBe(300);
+    expect(NO_KNOCK_MS).toBe(700);
+    expect(PHASE_MS.noKnock).toBe(NO_KNOCK_MS);
   });
 
-  it('auto-knocks a random uncleared house at pick timeout and credits the closer player', () => {
-    const rand = seeded(11);
-    const cleared = new Set<number>();
-    for (let i = 0; i < 10; i += 1) {
-      const house = pickRandomUncleared(cleared, rand)!;
-      expect(house.number).toBeGreaterThanOrEqual(1);
-      expect(house.number).toBeLessThanOrEqual(19);
-      expect(cleared.has(house.number)).toBe(false);
-      cleared.add(house.number);
+  it('lets each player knock at most once per pick round, independently', () => {
+    const none = noKnocks();
+    expect(none).toEqual({ left: null, right: null });
+    expect(canKnock(none, 'left', 'pick')).toBe(true);
+    expect(canKnock(none, 'right', 'pick')).toBe(true);
+    // First knock locks only that player in.
+    const leftKnocked: KnockState = { left: 7, right: null };
+    expect(canKnock(leftKnocked, 'left', 'pick')).toBe(false);
+    expect(canKnock(leftKnocked, 'right', 'pick')).toBe(true);
+    expect(canKnock({ left: null, right: 12 }, 'left', 'pick')).toBe(true);
+    expect(canKnock({ left: 7, right: 12 }, 'right', 'pick')).toBe(false);
+    // No knocking outside pick (including the doors-open and no-knock beats).
+    for (const phase of ['intro', 'knock', 'noKnock', 'fight', 'fightEnd', 'red', 'redBonus', 'redWipe', 'ending'] as const) {
+      expect(canKnock(none, 'left', phase)).toBe(false);
+      expect(canKnock(none, 'right', phase)).toBe(false);
     }
-    expect(cleared.size).toBe(10);
-    const last = pickRandomUncleared(cleared, () => 0.999999)!;
-    expect(cleared.has(last.number)).toBe(false);
-    expect(pickRandomUncleared(HOUSES.map((h) => h.number), rand)).toBeNull();
+  });
 
-    const house = getHouse(12)!;
-    expect(autoKnockSide(house.doorX, house.doorY, { x: house.doorX - 100, y: house.doorY }, { x: house.doorX + 20, y: house.doorY })).toBe('right');
-    expect(autoKnockSide(house.doorX, house.doorY, { x: house.doorX - 10, y: house.doorY }, { x: house.doorX + 40, y: house.doorY })).toBe('left');
-    // Exact tie -> deterministic left side (P1).
-    expect(autoKnockSide(house.doorX, house.doorY, { x: house.doorX - 30, y: house.doorY }, { x: house.doorX + 30, y: house.doorY })).toBe('left');
-    expect(autoKnockSide(100, 100, { x: 100, y: 100 }, { x: 100, y: 100 })).toBe('left');
+  it('collects unique opened houses: dedupes same-house knocks and keeps first-knocked order', () => {
+    expect(collectOpenedHouses({ left: null, right: null })).toEqual([]);
+    expect(collectOpenedHouses({ left: 7, right: null })).toEqual([7]);
+    expect(collectOpenedHouses({ left: null, right: 12 })).toEqual([12]);
+    expect(collectOpenedHouses({ left: 7, right: 12 })).toEqual([7, 12]);
+    expect(collectOpenedHouses({ left: 12, right: 7 }, ['right', 'left'])).toEqual([7, 12]);
+    // Both knocked the same house -> one door, never two.
+    expect(collectOpenedHouses({ left: 7, right: 7 })).toEqual([7]);
+    expect(collectOpenedHouses({ left: 7, right: 7 }, ['right', 'left'])).toEqual([7]);
+  });
+
+  it('opens doors when both knocked or when the timer expires with at least one knock', () => {
+    expect(shouldOpenDoors({ left: null, right: null }, 5000)).toBe(false);
+    expect(shouldOpenDoors({ left: null, right: null }, 0)).toBe(false);
+    expect(shouldOpenDoors({ left: 7, right: null }, 5000)).toBe(false);
+    expect(shouldOpenDoors({ left: null, right: 12 }, 5000)).toBe(false);
+    expect(shouldOpenDoors({ left: 7, right: null }, 0)).toBe(true);
+    expect(shouldOpenDoors({ left: null, right: 12 }, 0)).toBe(true);
+    expect(shouldOpenDoors({ left: 7, right: null }, -5)).toBe(true);
+    expect(shouldOpenDoors({ left: 7, right: 12 }, 5000)).toBe(true);
+    expect(shouldOpenDoors({ left: 7, right: 12 }, 0)).toBe(true);
+    expect(shouldOpenDoors({ left: 7, right: 7 }, 5000)).toBe(true);
+  });
+
+  it('resolves the pick outcome for single, dual, red and mixed doors', () => {
+    expect(resolvePickOutcome([], 11)).toEqual({ kind: 'none' });
+    expect(resolvePickOutcome([7], 11)).toEqual({ kind: 'fight', houses: [7] });
+    expect(resolvePickOutcome([7, 12], 11)).toEqual({ kind: 'fight', houses: [7, 12] });
+    // Dedupes repeated ids defensively.
+    expect(resolvePickOutcome([7, 7], 11)).toEqual({ kind: 'fight', houses: [7] });
+    expect(resolvePickOutcome([11], 11, 'peach')).toEqual({ kind: 'red', redHouseId: 11, finder: 'peach', wrongHouses: [] });
+    expect(resolvePickOutcome([11, 7], 11, 'luigi')).toEqual({ kind: 'red', redHouseId: 11, finder: 'luigi', wrongHouses: [7] });
+    expect(resolvePickOutcome([12, 11], 11, 'daisy')).toEqual({ kind: 'red', redHouseId: 11, finder: 'daisy', wrongHouses: [12] });
+    expect(resolvePickOutcome([7, 12], 11)).toEqual({ kind: 'fight', houses: [7, 12] });
+  });
+
+  it('finds the red-house finder by knocker, with the first knocker winning same-house ties', () => {
+    // Only one player knocked the red house, even if the other knocked a wrong house.
+    expect(finderFor({ left: 11, right: null }, 11)).toBe('left');
+    expect(finderFor({ left: null, right: 11 }, 11)).toBe('right');
+    expect(finderFor({ left: 11, right: 7 }, 11)).toBe('left');
+    expect(finderFor({ left: 7, right: 11 }, 11)).toBe('right');
+    // Neither knocked the red house.
+    expect(finderFor({ left: 7, right: 12 }, 11)).toBeNull();
+    expect(finderFor({ left: null, right: null }, 11)).toBeNull();
+    expect(finderFor({ left: 7, right: 12 }, 11, ['right', 'left'])).toBeNull();
+    // Both knocked the same red house: registration order decides; true tie (default order) goes to left/P1.
+    expect(finderFor({ left: 11, right: 11 }, 11)).toBe('left');
+    expect(finderFor({ left: 11, right: 11 }, 11, ['left', 'right'])).toBe('left');
+    expect(finderFor({ left: 11, right: 11 }, 11, ['right', 'left'])).toBe('right');
+  });
+
+  it('rolls 2-4 shiitake per opened house independently and ignores duplicate house ids', () => {
+    expect(rollShiitakeCounts([], () => 0)).toEqual([]);
+    expect(rollShiitakeCounts([7], () => 0)).toEqual([{ houseId: 7, count: 2 }]);
+    expect(rollShiitakeCounts([7], () => 0.999999)).toEqual([{ houseId: 7, count: 4 }]);
+    // Each door consumes its own roll: low roll -> 2 for door 7, high roll -> 4 for door 12.
+    const rolls = [0, 0.999999];
+    let i = 0;
+    const perDoor = rollShiitakeCounts([7, 12], () => rolls[i++]!);
+    expect(perDoor).toEqual([
+      { houseId: 7, count: 2 },
+      { houseId: 12, count: 4 },
+    ]);
+    expect(rollShiitakeCounts([7, 7, 12], () => 0.4)).toEqual([
+      { houseId: 7, count: 3 },
+      { houseId: 12, count: 3 },
+    ]);
+    const rand = seeded(17);
+    for (let n = 0; n < 40; n += 1) {
+      const waves = rollShiitakeCounts([3, 9], rand);
+      expect(waves).toHaveLength(2);
+      for (const wave of waves) {
+        expect(wave.count).toBeGreaterThanOrEqual(2);
+        expect(wave.count).toBeLessThanOrEqual(4);
+      }
+    }
+  });
+
+  it('formats the pick status pill for nobody, one or both knocked', () => {
+    expect(pickStatusText({ left: null, right: null })).toBe('P1: KNOCK A DOOR! · P2: KNOCK A DOOR!');
+    expect(pickStatusText({ left: 7, right: null })).toBe('P1 KNOCKED #7 · WAITING FOR P2!');
+    expect(pickStatusText({ left: null, right: 12 })).toBe('P2 KNOCKED #12 · WAITING FOR P1!');
+    expect(pickStatusText({ left: 7, right: 12 })).toBe('P1 KNOCKED #7 · P2 KNOCKED #12!');
+  });
+
+  it('ten zero-knock rounds consume all ten rounds, open no doors and finish with 10 rounds complete', () => {
+    let round: number | null = 1;
+    let played = 0;
+    while (round !== null) {
+      played += 1;
+      const knocks = noKnocks();
+      expect(shouldOpenDoors(knocks, 0)).toBe(false);
+      const opened = collectOpenedHouses(knocks);
+      expect(opened).toEqual([]);
+      expect(resolvePickOutcome(opened, 11)).toEqual({ kind: 'none' });
+      round = nextRound(round);
+    }
+    expect(played).toBe(TOTAL_ROUNDS);
+    expect(TOTAL_ROUNDS).toBe(10);
   });
 });
 
@@ -345,7 +452,8 @@ describe('rounds, timers & HUD clock', () => {
     expect(PHASE_MS.ending).toBe(900);
     expect(PHASE_MS.redBonus).toBe(900);
     expect(PHASE_MS.redWipe).toBe(900);
-    expect(PHASE_MS.knock).toBe(KNOCK_LOCK_MS);
+    expect(PHASE_MS.knock).toBe(DOOR_OPEN_MS);
+    expect(PHASE_MS.noKnock).toBe(NO_KNOCK_MS);
     expect(RESPAWN_MS).toBe(1200);
     expect(SPAWN_INVULN_MS).toBe(1500);
     expect(CONTACT_WINDUP_MS).toBe(650);
@@ -374,6 +482,7 @@ describe('rounds, timers & HUD clock', () => {
     expect(hudTimeForPhase('red', 777)).toBe(777);
     expect(hudTimeForPhase('pick', -5)).toBe(0);
     expect(hudTimeForPhase('knock', 300)).toBe(0);
+    expect(hudTimeForPhase('noKnock', 300)).toBe(0);
     expect(hudTimeForPhase('fightEnd', 300)).toBe(0);
     expect(hudTimeForPhase('redBonus', 500)).toBe(0);
     expect(hudTimeForPhase('redWipe', 500)).toBe(0);
@@ -386,6 +495,8 @@ describe('rounds, timers & HUD clock', () => {
     expect(phaseChipText(4, 'red')).toBe('ROUND 4 / 10 · RED MUSHROOM!');
     expect(phaseChipText(10, 'intro')).toBe('ROUND 10 / 10 · GET READY!');
     expect(phaseChipText(10, 'ending')).toBe('ROUND 10 / 10 · COMPLETE!');
+    expect(phaseChipText(2, 'knock')).toBe('ROUND 2 / 10 · DOORS OPEN!');
+    expect(phaseChipText(2, 'noKnock')).toBe('ROUND 2 / 10 · NO KNOCKS!');
   });
 
   it('advances the contact windup: resets out of contact, triggers at 650 ms', () => {
