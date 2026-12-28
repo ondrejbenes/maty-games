@@ -1,0 +1,8 @@
+- 19 houses in a grid, with gardens and backyards, connected by roads, one of them contains a red mushroom, others shitake mushrooms
+- 2 players, start in the middle
+- 10 rounds, in each round players have 10 s to pick a house and knock on it
+- wrong house selected - random number of shitake spawns out, players must fight
+- killing the red mushroom resets points to 0 to player that killed it
+- camera angle is nearly top level
+- again multiple seasons
+- red mushroom found and not killed - game ends, player that found it gets a lot of poitns (balance this vs shitake)
