@@ -29,7 +29,11 @@ export interface SideKeys {
   attack: string;
 }
 
-/** Per-hero action labels, e.g. `{ move: 'Move', jump: 'Jump', attack: 'Sword' }`. Keys come from SIDE_KEYS. */
+/**
+ * Per-hero action labels, e.g. `{ move: 'Move', jump: 'Jump', attack: 'Sword' }`.
+ * Keys come from SIDE_KEYS unless `MinigameDefinition.sideKeys` overrides them.
+ * An empty action label hides that row in the lobby controls card and hint.
+ */
 export type HeroControls = Record<ActionSlot, string>;
 
 export type EnginePhase = 'lobby' | 'playing' | 'paused' | 'results';
@@ -99,7 +103,14 @@ export interface MinigameDefinition {
   title: string;
   tagline: string;
   description: string;
-  /** Action labels for every hero; the lobby pairs each active hero with its side's fixed SIDE_KEYS. */
+  /** Action labels for every hero; the lobby pairs each active hero with its side's resolved side keys. */
   controls: Record<PlayerId, HeroControls>;
+  /** Default true. When false the lobby hides ROUND LENGTH and the results kicker omits the duration. */
+  usesRoundLength?: boolean;
+  /**
+   * Per-game key-label overrides merged over SIDE_KEYS (left/right independently; missing or undefined
+   * fields fall back to SIDE_KEYS). An empty key label hides that row in the lobby controls card and hint.
+   */
+  sideKeys?: { left?: Partial<SideKeys>; right?: Partial<SideKeys> };
   create(ctx: MinigameContext): MinigameInstance;
 }

@@ -9,8 +9,13 @@ import {
   SEASON_OPTIONS,
   SIDE_KEYS,
   SIDE_OPTIONS,
+  buildControlsHint,
+  buildResultsKicker,
   formatTime,
+  gameUsesRoundLength,
   getActiveHeroes,
+  getControlRows,
+  getGameSideKeys,
   getHeroForSide,
   getSeasonLabel,
   getSideForHero,
@@ -26,7 +31,7 @@ import {
   pickHero,
 } from './config';
 import { getWinner, makeResult, sanitizeResult } from './result';
-import type { HpMap, PlayerId, Scores } from './types';
+import type { HeroControls, HpMap, MinigameDefinition, PlayerId, Scores } from './types';
 
 const zeros = (): Scores => ({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
 const hps = (value: number): HpMap => ({ mario: value, luigi: value, peach: value, daisy: value });
@@ -198,6 +203,121 @@ describe('season, side and hero helpers', () => {
         }
       }
     }
+  });
+});
+
+describe('per-game side keys, controls rows, hint and kicker', () => {
+  const defaultKeys = {
+    left: { move: 'A / D', jump: 'W', attack: 'F' },
+    right: { move: '← / →', jump: '↑', attack: 'Num 0' },
+  };
+  const littleHousesSideKeys = {
+    left: { move: 'W A S D', jump: '', attack: 'F' },
+    right: { move: '← ↑ ↓ →', jump: '', attack: 'Num 0' },
+  };
+  const littleHousesActions: HeroControls = { move: 'Move', jump: '', attack: 'Knock / Swat' };
+
+  it('returns fresh default side keys when a game has no overrides', () => {
+    expect(getGameSideKeys()).toEqual(SIDE_KEYS);
+    expect(getGameSideKeys({})).toEqual(SIDE_KEYS);
+    const resolved = getGameSideKeys();
+    expect(resolved).not.toBe(SIDE_KEYS);
+    expect(resolved.left).not.toBe(SIDE_KEYS.left);
+    expect(resolved.right).not.toBe(SIDE_KEYS.right);
+  });
+
+  it('merges partial left and right overrides independently', () => {
+    expect(getGameSideKeys({ left: { move: 'W A S D' } })).toEqual({
+      left: { move: 'W A S D', jump: 'W', attack: 'F' },
+      right: defaultKeys.right,
+    });
+    expect(getGameSideKeys({ right: { attack: 'Enter' } })).toEqual({
+      left: defaultKeys.left,
+      right: { move: '← / →', jump: '↑', attack: 'Enter' },
+    });
+    expect(getGameSideKeys({ left: { attack: 'X' }, right: { jump: 'I' } })).toEqual({
+      left: { move: 'A / D', jump: 'W', attack: 'X' },
+      right: { move: '← / →', jump: 'I', attack: 'Num 0' },
+    });
+  });
+
+  it('supports a full Little Houses style custom key layout, including empty labels', () => {
+    expect(getGameSideKeys(littleHousesSideKeys)).toEqual(littleHousesSideKeys);
+  });
+
+  it('falls back to SIDE_KEYS for undefined override fields', () => {
+    const overrides: MinigameDefinition['sideKeys'] = {
+      left: { move: undefined, attack: '' },
+      right: { jump: undefined },
+    };
+    expect(getGameSideKeys(overrides)).toEqual({
+      left: { move: 'A / D', jump: 'W', attack: '' },
+      right: { move: '← / →', jump: '↑', attack: 'Num 0' },
+    });
+  });
+
+  it('never mutates SIDE_KEYS', () => {
+    const resolved = getGameSideKeys(littleHousesSideKeys);
+    resolved.left.move = 'MUTATED';
+    resolved.right.attack = 'MUTATED';
+    const partial = getGameSideKeys({ left: { attack: 'X' } });
+    partial.right.move = 'MUTATED';
+    expect(SIDE_KEYS).toEqual(defaultKeys);
+  });
+
+  it('skips controls rows whose key label or action label is empty', () => {
+    const keys = getGameSideKeys(littleHousesSideKeys);
+    expect(getControlRows(keys.left, littleHousesActions)).toEqual([
+      { slot: 'move', keys: 'W A S D', action: 'Move' },
+      { slot: 'attack', keys: 'F', action: 'Knock / Swat' },
+    ]);
+    expect(getControlRows(keys.right, littleHousesActions)).toEqual([
+      { slot: 'move', keys: '← ↑ ↓ →', action: 'Move' },
+      { slot: 'attack', keys: 'Num 0', action: 'Knock / Swat' },
+    ]);
+    // Empty key label hides the row even when an action label exists.
+    expect(getControlRows({ move: 'X', jump: '', attack: 'Y' }, { move: 'Move', jump: 'Jump', attack: 'Attack' })).toEqual([
+      { slot: 'move', keys: 'X', action: 'Move' },
+      { slot: 'attack', keys: 'Y', action: 'Attack' },
+    ]);
+    // Empty action label hides the row even when a key label exists.
+    expect(getControlRows({ move: 'X', jump: 'J', attack: 'Y' }, { move: 'Move', jump: '', attack: 'Attack' })).toEqual([
+      { slot: 'move', keys: 'X', action: 'Move' },
+      { slot: 'attack', keys: 'Y', action: 'Attack' },
+    ]);
+    expect(
+      getControlRows(SIDE_KEYS.left, { move: 'Move', jump: 'Jump', attack: 'Sword' }).map((row) => [row.keys, row.action]),
+    ).toEqual([
+      ['A / D', 'Move'],
+      ['W', 'Jump'],
+      ['F', 'Sword'],
+    ]);
+  });
+
+  it('builds the lobby hint from resolved side keys and visible slots', () => {
+    const platformerActions: HeroControls = { move: 'Move', jump: 'Jump', attack: 'Sword' };
+    expect(buildControlsHint(SIDE_KEYS, platformerActions, platformerActions)).toBe(
+      'P1 left keys: A / D + W + F · P2 right keys: ← / → + ↑ + Num 0 · P2 gets the other hero.',
+    );
+    expect(buildControlsHint(getGameSideKeys(littleHousesSideKeys), littleHousesActions, littleHousesActions)).toBe(
+      'P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.',
+    );
+  });
+
+  it('builds the results kicker and omits duration only when the game opts out', () => {
+    expect(buildResultsKicker(120, 'normal', 'spring', true)).toBe('ROUND COMPLETE · 2 MIN · NORMAL · SPRING');
+    expect(buildResultsKicker(120, 'normal', 'random')).toBe('ROUND COMPLETE · 2 MIN · NORMAL · RANDOM SEASON');
+    expect(buildResultsKicker(300, 'hard', 'winter', true)).toBe('ROUND COMPLETE · 5 MIN · HARD · WINTER');
+    expect(buildResultsKicker(300, 'hard', 'winter', false)).toBe('ROUND COMPLETE · HARD · WINTER');
+    expect(buildResultsKicker(60, 'easy', 'random', false)).toBe('ROUND COMPLETE · EASY · RANDOM SEASON');
+  });
+
+  it('treats usesRoundLength as true unless a game sets it to false', () => {
+    expect(gameUsesRoundLength(undefined)).toBe(true);
+    expect(gameUsesRoundLength(null)).toBe(true);
+    expect(gameUsesRoundLength({})).toBe(true);
+    expect(gameUsesRoundLength({ usesRoundLength: true })).toBe(true);
+    expect(gameUsesRoundLength({ usesRoundLength: false })).toBe(false);
   });
 });
 

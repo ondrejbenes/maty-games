@@ -1,8 +1,11 @@
 import type {
+  ActionSlot,
   ControlSide,
   Difficulty,
   DurationSec,
+  HeroControls,
   MatchConfig,
+  MinigameDefinition,
   PlayerId,
   SeasonId,
   SeasonSetting,
@@ -40,11 +43,84 @@ export const SEASON_OPTIONS: readonly { value: SeasonSetting; label: string; hin
   { value: 'winter', label: 'WINTER', hint: 'Snowfall' },
 ];
 
-/** Fixed keyboard sides: left = A/D, W, F; right = arrows, Numpad 0. Hero assignment comes from `MatchConfig`. */
+/** Fixed default keyboard sides: left = A/D, W, F; right = arrows, Numpad 0. Hero assignment comes from `MatchConfig`. */
 export const SIDE_KEYS: Record<ControlSide, SideKeys> = {
   left: { move: 'A / D', jump: 'W', attack: 'F' },
   right: { move: '← / →', jump: '↑', attack: 'Num 0' },
 };
+
+/** Controls rows are rendered in this fixed order. */
+export const ACTION_SLOTS: readonly ActionSlot[] = ['move', 'jump', 'attack'];
+
+/** Default side keys merged with a game's optional `sideKeys`; never mutates SIDE_KEYS. */
+export function getGameSideKeys(overrides?: MinigameDefinition['sideKeys']): Record<ControlSide, SideKeys> {
+  const merge = (base: SideKeys, extra?: Partial<SideKeys>): SideKeys => ({
+    move: extra?.move ?? base.move,
+    jump: extra?.jump ?? base.jump,
+    attack: extra?.attack ?? base.attack,
+  });
+  return {
+    left: merge(SIDE_KEYS.left, overrides?.left),
+    right: merge(SIDE_KEYS.right, overrides?.right),
+  };
+}
+
+export interface ControlRow {
+  slot: ActionSlot;
+  keys: string;
+  action: string;
+}
+
+/** Lobby controls rows for one side; slots with an empty key label or empty action label are skipped. */
+export function getControlRows(keys: SideKeys, actions: HeroControls): ControlRow[] {
+  const rows: ControlRow[] = [];
+  for (const slot of ACTION_SLOTS) {
+    const keyLabel = keys[slot] ?? '';
+    const action = actions[slot] ?? '';
+    if (!keyLabel.trim() || !action.trim()) continue;
+    rows.push({ slot, keys: keyLabel, action });
+  }
+  return rows;
+}
+
+/** Lobby hint under the hero rows, built from the visible key labels of both sides. */
+export function buildControlsHint(
+  sideKeys: Record<ControlSide, SideKeys>,
+  leftActions: HeroControls,
+  rightActions: HeroControls,
+): string {
+  const join = (keys: SideKeys, actions: HeroControls): string =>
+    getControlRows(keys, actions)
+      .map((row) => row.keys)
+      .join(' + ') || '—';
+  const left = join(sideKeys.left, leftActions);
+  const right = join(sideKeys.right, rightActions);
+  return `P1 left keys: ${left} · P2 right keys: ${right} · P2 gets the other hero.`;
+}
+
+/** Default true; a game opting out of the engine round length gets the lobby field and kicker duration hidden. */
+export function gameUsesRoundLength(game?: Pick<MinigameDefinition, 'usesRoundLength'> | null): boolean {
+  return game?.usesRoundLength !== false;
+}
+
+/** Results kicker: `ROUND COMPLETE · [<duration> · ]<difficulty> · <season>`. */
+export function buildResultsKicker(
+  durationSec: DurationSec,
+  difficulty: Difficulty,
+  season: SeasonSetting,
+  usesRoundLength = true,
+): string {
+  const parts = ['ROUND COMPLETE'];
+  if (usesRoundLength) {
+    const durationLabel = DURATION_OPTIONS.find((option) => option.value === durationSec)?.label;
+    if (durationLabel) parts.push(durationLabel);
+  }
+  const difficultyLabel = DIFFICULTY_OPTIONS.find((option) => option.value === difficulty)?.label;
+  if (difficultyLabel) parts.push(difficultyLabel);
+  const seasonLabel = season === 'random' ? 'RANDOM SEASON' : getSeasonLabel(season);
+  if (seasonLabel) parts.push(seasonLabel);
+  return parts.join(' · ');
+}
 
 /** Hero choices for either keyboard side (P1 left keys or P2 right keys); the lobby auto-swaps duplicates. */
 export const SIDE_OPTIONS: readonly { value: PlayerId; label: string; hint: string }[] = [

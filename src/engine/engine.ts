@@ -4,11 +4,14 @@ import {
   DURATION_OPTIONS,
   PLAYERS,
   SEASON_OPTIONS,
-  SIDE_KEYS,
   SIDE_OPTIONS,
+  buildControlsHint,
+  buildResultsKicker,
   formatTime,
+  gameUsesRoundLength,
+  getControlRows,
+  getGameSideKeys,
   getHeroForSide,
-  getSeasonLabel,
   isDifficulty,
   isDurationSec,
   isLeftHero,
@@ -19,9 +22,9 @@ import {
 import { sanitizeResult } from './result';
 import type { MinigameRegistry } from './registry';
 import type {
-  ActionSlot,
   ControlSide,
   EnginePhase,
+  HeroControls,
   HudState,
   MatchConfig,
   MatchResult,
@@ -59,8 +62,8 @@ const SCROLL_KEYS = new Set([
   'End',
 ]);
 
-const ACTION_SLOTS: readonly ActionSlot[] = ['move', 'jump', 'attack'];
 const SIDES: readonly ControlSide[] = ['left', 'right'];
+const EMPTY_ACTIONS: HeroControls = { move: '', jump: '', attack: '' };
 
 const TEMPLATE = /* html */ `
 <div class="mg-app" data-phase="lobby">
@@ -92,7 +95,7 @@ const TEMPLATE = /* html */ `
         <div class="lobby-col">
           <section class="panel setup-panel" aria-labelledby="setup-title">
             <h2 class="panel-title" id="setup-title">MATCH SETUP</h2>
-            <fieldset class="opt-group">
+            <fieldset class="opt-group" data-duration-group>
               <legend>ROUND LENGTH</legend>
               <div class="opt-row opt-row-3" data-durations></div>
             </fieldset>
@@ -105,13 +108,13 @@ const TEMPLATE = /* html */ `
               <div class="opt-row opt-row-5" data-seasons></div>
             </fieldset>
             <fieldset class="opt-group opt-heroes">
-              <legend>P1 · LEFT KEYS <span class="legend-keys"><kbd class="key">A/D</kbd> <kbd class="key">W</kbd> <kbd class="key">F</kbd></span></legend>
+              <legend>P1 · LEFT KEYS <span class="legend-keys" data-legend="left"></span></legend>
               <div class="opt-row opt-row-4 opt-hero-row" data-left-heroes></div>
             </fieldset>
             <fieldset class="opt-group opt-heroes">
-              <legend>P2 · RIGHT KEYS <span class="legend-keys"><kbd class="key">←/→</kbd> <kbd class="key">↑</kbd> <kbd class="key">Num 0</kbd></span></legend>
+              <legend>P2 · RIGHT KEYS <span class="legend-keys" data-legend="right"></span></legend>
               <div class="opt-row opt-row-4 opt-hero-row" data-right-heroes></div>
-              <p class="opt-note">Pick any two different heroes — picking one already in use swaps the other side. Stand still too long and you get <strong>sleepy</strong>: move or jump to wake up!</p>
+              <p class="opt-note" data-hero-hint></p>
             </fieldset>
             <p class="lobby-error" role="alert" data-lobby-error hidden></p>
             <button type="button" class="btn btn-play btn-start" data-action="start">START GAME</button>
@@ -254,6 +257,9 @@ export class MinigameEngine {
   private readonly gameTitle: HTMLElement;
   private readonly gameDesc: HTMLElement;
   private readonly controls: HTMLElement;
+  private readonly durationGroup: HTMLElement;
+  private readonly legendKeys: Record<ControlSide, HTMLElement>;
+  private readonly heroHint: HTMLElement;
   private readonly lobbyError: HTMLElement;
   private readonly startBtn: HTMLButtonElement;
   private readonly hudRefs: Record<ControlSide, HudRefs>;
@@ -289,6 +295,12 @@ export class MinigameEngine {
     this.gameTitle = this.q('[data-game-title]');
     this.gameDesc = this.q('[data-game-desc]');
     this.controls = this.q('[data-controls]');
+    this.durationGroup = this.q('[data-duration-group]');
+    this.legendKeys = {
+      left: this.q('[data-legend="left"]'),
+      right: this.q('[data-legend="right"]'),
+    };
+    this.heroHint = this.q('[data-hero-hint]');
     this.lobbyError = this.q('[data-lobby-error]');
     this.startBtn = this.q('[data-action="start"]');
     this.timeEl = this.q('[data-time]');
@@ -467,13 +479,20 @@ export class MinigameEngine {
     if (!game) return;
     this.gameTitle.textContent = game.title;
     this.gameDesc.textContent = game.description;
+    this.durationGroup.hidden = !gameUsesRoundLength(game);
+
+    const sideKeys = getGameSideKeys(game.sideKeys);
+    const actions: Record<ControlSide, HeroControls> = {
+      left: game.controls?.[this.config.leftHero] ?? EMPTY_ACTIONS,
+      right: game.controls?.[this.config.rightHero] ?? EMPTY_ACTIONS,
+    };
     this.controls.replaceChildren();
 
     for (const side of SIDES) {
       const hero = getHeroForSide(this.config, side);
       const heroControls = game.controls?.[hero];
       if (!heroControls) continue;
-      const keys = SIDE_KEYS[side];
+      const rows = getControlRows(sideKeys[side], heroControls);
       const card = document.createElement('div');
       card.className = `control-card control-${hero} control-${side}`;
       card.dataset.hero = hero;
@@ -491,19 +510,32 @@ export class MinigameEngine {
       head.append(name, tag);
       card.append(head);
 
-      for (const slot of ACTION_SLOTS) {
-        const row = document.createElement('div');
-        row.className = 'control-row';
+      for (const row of rows) {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'control-row';
         const kbd = document.createElement('kbd');
         kbd.className = 'key';
-        kbd.textContent = keys[slot];
+        kbd.textContent = row.keys;
         const action = document.createElement('span');
         action.className = 'control-action';
-        action.textContent = heroControls[slot];
-        row.append(kbd, action);
-        card.append(row);
+        action.textContent = row.action;
+        rowEl.append(kbd, action);
+        card.append(rowEl);
       }
       this.controls.append(card);
+    }
+
+    this.heroHint.textContent = buildControlsHint(sideKeys, actions.left, actions.right);
+    for (const side of SIDES) {
+      const legend = this.legendKeys[side];
+      legend.replaceChildren();
+      for (const row of getControlRows(sideKeys[side], actions[side])) {
+        const kbd = document.createElement('kbd');
+        kbd.className = 'key';
+        // Compact keycaps keep the legend chip width close to the old fixed labels.
+        kbd.textContent = row.keys.replace(/\s*\/\s*/g, '/');
+        legend.append(kbd);
+      }
     }
   }
 
@@ -784,12 +816,15 @@ export class MinigameEngine {
   // ---------------------------------------------------------------- results
 
   private renderResults(result: MatchResult): void {
-    const durationLabel = DURATION_OPTIONS.find((option) => option.value === this.config.durationSec)?.label ?? '';
-    const difficultyLabel = DIFFICULTY_OPTIONS.find((option) => option.value === this.config.difficulty)?.label ?? '';
+    const game = this.registry.get(this.selectedGameId) ?? this.registry.list()[0];
     const winnerName = result.winner === 'draw' ? null : PLAYERS[result.winner].name;
 
-    const seasonLabel = this.config.season === 'random' ? 'RANDOM SEASON' : getSeasonLabel(this.config.season);
-    this.resultsKicker.textContent = `ROUND COMPLETE · ${durationLabel} · ${difficultyLabel} · ${seasonLabel}`;
+    this.resultsKicker.textContent = buildResultsKicker(
+      this.config.durationSec,
+      this.config.difficulty,
+      this.config.season,
+      gameUsesRoundLength(game),
+    );
     this.resultsTitle.textContent = winnerName ? `WINNER: ${winnerName.toUpperCase()}` : 'DRAW!';
     this.resultsSub.textContent = winnerName
       ? `${winnerName} takes the round!`
