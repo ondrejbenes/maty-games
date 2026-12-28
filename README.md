@@ -91,8 +91,9 @@ A cozy blocky town of **19 numbered houses** plus a central plaza, shown from a 
 
 ### How to play
 
-- **Rounds:** a match is up to **10 rounds**. Each round starts with a **10-second pick phase**: run to a house door (a prompt appears when you are close) and press your action key to knock. Only the first knock counts. If the pick timer hits 0, a random uncleared house is auto-knocked and credited to the closer hero (ties go to P1).
-- **Wrong house:** 2 to 4 shiitake pop out and you have **15 seconds** to swat them all. Shiitake chase the nearest hero, telegraph contact with a `!` bubble for 650 ms, then deal 1 heart; getting hit grants 1300 ms of invulnerability and knockback. At 0 hearts a hero is briefly knocked out and respawns in the plaza with 5 hearts (score kept). Each shiitake you finish pays **+20** to the swatter; leftovers burrow away at the buzzer for 0 points. Cleared houses are marked **EMPTY** and cannot be knocked again.
+- **Rounds:** a match is up to **10 rounds**. Each round starts with a **10-second pick phase**. Each player may knock **at most one** uncleared house per round: run to a door (a prompt appears when you're close) and press your action key. The knock is **pending** — the door wobbles, your P1/P2 badge goes on it and you're locked in for the rest of the pick (further presses do nothing; the status pill shows who knocked and who we're waiting for). Knocking a cleared house just puffs `EMPTY!` and doesn't lock you in.
+- **Doors open together:** as soon as **both** players have knocked (on the same or different houses) the doors open immediately; otherwise they open when the 10-second pick timer runs out, and only for houses someone actually knocked. Same-house knocks open one door for both. If **nobody** knocked by the timer, no door opens at all — a `NO KNOCKS!` beat plays, nothing spawns, no points change, and the round is simply used up (after round 10 the match ends with "10 rounds complete").
+- **Wrong house:** each opened wrong house spawns its own **2 to 4 shiitake** (two wrong doors = two waves, up to 8 shiitake) and you have **15 seconds** to swat them all. Shiitake chase the nearest hero, telegraph contact with a `!` bubble for 650 ms, then deal 1 heart; getting hit grants 1300 ms of invulnerability and knockback. At 0 hearts a hero is briefly knocked out and respawns in the plaza with 5 hearts (score kept). Each shiitake you finish pays **+20** to the swatter; leftovers burrow away at the buzzer for 0 points. Cleared houses are marked **EMPTY** and cannot be knocked again.
 - **Hero swats:** hold the action key to repeat on cooldown. A swat hits every target in a circle around the hero, independent of facing:
 
 | Hero | Swat | Damage | Cooldown | Reach |
@@ -102,7 +103,7 @@ A cozy blocky town of **19 numbered houses** plus a central plaza, shown from a 
 | Peach | Heart Wand pulse | 1 | 420 ms | 88 px |
 | Daisy | Flower Hammer | 2 | 650 ms | 80 px |
 
-- **Red mushroom:** the red house starts a **10-second red phase** where the red mushroom (3 HP) wanders harmlessly. If it is still alive when the timer ends, the hero who found it gets **+300** (worth 15 shiitake) and the match ends immediately with "Red mushroom found by ...". If anyone swats it to 0 HP, that hero's **entire score is wiped to 0** and the match ends immediately with "Red mushroom squished by ..." (the other hero's score is untouched; no bonus). If the red house is never knocked, the match ends after round 10 as usual.
+- **Red mushroom:** opening the red house starts a **10-second red phase** where the red mushroom (3 HP) wanders harmlessly. The finder is the hero who knocked the red house; if both knocked the same red house, the first knocker (same-frame tie goes to P1). If the red mushroom is still alive when the timer ends, the finder gets **+300** (worth 15 shiitake) and the match ends immediately with "Red mushroom found by ...". If anyone swats it to 0 HP, that hero's **entire score is wiped to 0** and the match ends immediately with "Red mushroom squished by ..." (the other hero's score untouched; no bonus). If one player knocked the red house and the other knocked a wrong house in the same beat, the wrong house's shiitake are also active during the red phase (fightable for +20, and still contact-dangerous); they vanish for 0 points when the red phase ends either way. If the red house is never opened, the match ends after round 10 as usual.
 - **Seasons:** every match plays in Spring, Summer, Autumn or Winter (Random re-rolls each Play Again). Palettes, house dressing and weather particles change; rules never do.
 - A round never ends on a knockout, and all 10 rounds can be completed with "10 rounds complete" if the red mushroom is never found. Difficulty sets shiitake HP: Easy 2, Normal 3, Hard 4.
 
@@ -143,7 +144,7 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | `docs/LITTLE_HOUSES.md` | Spec and implementation notes for Little Houses |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 168 tests (31 config + 9 registry + 88 Brawl rules + 40 Little Houses rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 175 tests (31 config + 9 registry + 88 Brawl rules + 47 Little Houses rules).
 
 ## Scripts
 
@@ -183,7 +184,7 @@ python3 assets/processed/verify_sprites.py
 - Local pass-and-play on one keyboard only; there is no online play, accounts, saved scores or gamepad support.
 - A full-size desktop keyboard with a numeric keypad is required for P2's action key in both games (`Num 0` / `Numpad0`); mobile touchscreens are not playable.
 - Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
-- Little Houses: shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
+- Little Houses: there is no auto-knock — doors only open for houses a player actually knocked, so a zero-knock round uses up the round with no house cleared and no score change. Shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
 - Boo Phantoms deliberately fly through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - The page prompts before leaving mid-round, but browser-reserved shortcuts cannot be blocked outright.
 - Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`) exist only under `npm run dev`; they are not installed in production builds.

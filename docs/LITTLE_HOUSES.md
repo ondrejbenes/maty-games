@@ -19,8 +19,8 @@ after Block Bros. Brawl which stays the default). Two players share one keyboard
 | File | Role |
 | --- | --- |
 | `index.ts` | `littleHousesGame: MinigameDefinition` (metadata, `usesRoundLength: false`, `sideKeys`, `controls`, Node-import-safe `create`), season resolution per match, lazy Phaser + scene import, boot-failure fallback card + cache-busted chunk retry, Phaser 3.90 visibility-listener leak cleanup, dev-only `window.__littleHousesDebug` |
-| `rules.ts` | Pure constants + helpers: town grid (20 lots, 19 houses, plaza, doors, knock radius), collision/movement, seasons, phases/timings, HUD helpers, red-house pick, knock resolution, auto-knock credit, shiitake count/HP/spawns, swat table + radial hit test, detour planner for blocked chasers, score outcomes (kill/found/wipe), contact windup, input sides |
-| `rules.test.ts` | 40 pure tests (town grid, collision, input, seasons, knocking, rounds/timers/HUD, spawns, swat/balance, detour planning) |
+| `rules.ts` | Pure constants + helpers: town grid (20 lots, 19 houses, plaza, doors, knock radius), collision/movement, seasons, phases/timings, HUD helpers, red-house pick, per-player knock state/opening/outcome/finder/status helpers, per-door shiitake rolls, shiitake count/HP/spawns, swat table + radial hit test, detour planner for blocked chasers, score outcomes (kill/found/wipe), contact windup, input sides |
+| `rules.test.ts` | 47 pure tests (town grid, collision, input, seasons, knocking/opening/outcomes/status, zero-knock rounds, rounds/timers/HUD, spawns, swat/balance, detour planning) |
 | `art.ts` | Procedural pixel art textures: seasonal backdrop (roads, lots, gardens, backyards, plaza), 6 house palettes × 4 seasons, cleared overlay, fountain, door glow, hero weapons/FX, shiitake, red mushroom, weather sprites |
 | `scene.ts` | `LittleHousesScene` (Phaser.Scene): phase machine, input, players, shiitakes, red mushroom, FX, weather, HUD push, debug API |
 | `sfx.ts` | Try/catch-guarded WebAudio synth SFX (knock, door, spawn, slash/whoosh/wand/hammer, hit, pop, puff, hurt, KO, respawn, fanfare, bonus, sad, tick, time-up) |
@@ -63,36 +63,50 @@ controls: {
   Held keys are cleared on scene pause, window blur and shutdown. Nothing is recorded or prevented while
   paused.
 - Action key (level-triggered, hold repeats on the cooldown):
-  - **Pick phase:** uncleared house door within 52 px → knock it (first knock resolves the pick; the 450 ms
-    knock beat locks both players so a second action in the same frame is ignored). Only a cleared house in
-    reach → harmless `EMPTY!` puff (no re-knock). Nothing in reach → harmless swat animation.
-  - **Fight / red phase:** swat with the hero's weapon. Swats can hit the red mushroom too — that is the
-    danger.
+  - **Pick phase:** each player may knock **at most one** house per round. An unlocked player with an
+    uncleared house door within 52 px → records that player's pending knock (house wobble, knock SFX,
+    `P1 KNOCK!`/`P2 KNOCK!` float, P1/P2 badge on the door, 300 ms knock hop, `knocked #n · waiting` status
+    pill) and is **locked in** for the rest of the pick: further action presses do nothing and the near-door
+    prompt/glow is hidden for that player only. Knocking a cleared house instead gives the harmless `EMPTY!`
+    puff and does **not** lock the player in (so they can still knock an uncleared house). Nothing in reach →
+    harmless swat animation. Knocks never resolve a door by themselves: doors open together when **both**
+    players have knocked, or at the 10 s pick timeout (any player who knocked gets their door opened; if
+    nobody knocked, no door opens at all — there is no auto-knock and no random pick).
+  - **Fight / red phase:** swat with the hero's weapon. During a mixed red + wrong-door round, shiitake AND
+    the red mushroom are both active and hit by swats (and shiitake contact still hurts); swats can hit the
+    red mushroom too — that is the danger.
 
 ## Roster & HUD
 
 - HUD via `ctx.updateHud`: `timeLeftMs` = current phase clock (pick counts down from 10000, fight from
-  15000, red from 10000; intro shows the full 10000; knock/fightEnd/redBonus/redWipe/ending show 0),
+  15000, red from 10000; intro shows the full 10000; knock/noKnock/fightEnd/redBonus/redWipe/ending show 0),
   `score`/`hp`/`maxHp` keyed by all four heroes (inactive zero, active 5 max hearts). HUD pushes happen on
-  every frame (the engine diffs DOM) and immediately on score/HP changes.
+  every frame (the engine diffs DOM) and immediately on score/HP changes. When the second knock opens the
+  doors early the pick countdown stops and the doors-open beat pushes `timeLeftMs: 0` (`00:00`).
 - Final result: `ctx.finish(makeResult(score, hp, maxHp, { leftHero, rightHero }, reason))` called exactly
   once after the ending beat. Reasons: `Red mushroom found by <Name>!`, `Red mushroom squished by <Name>!`,
   `10 rounds complete`. The engine recomputes the winner from the two active scores (draw allowed) and
   renders both active heroes in side order.
 - In-canvas UI: top-left season chip `SPRING · BLOSSOM SHOWERS` / `SUMMER · SUNNY SPARKLES` /
   `AUTUMN · FALLING LEAVES` / `WINTER · SNOWFALL`; top-centre persistent round chip
-  `ROUND n / 10 · PICK A HOUSE!` / `KNOCK KNOCK!` / `FIGHT!` / `NICE SWATTING!` / `RED MUSHROOM!` /
-  `RED BONUS!` / `OH NO!` / `COMPLETE!` (`GET READY!` during the intro beat); `FOUND BY <NAME>!` chip
-  (hero-coloured) under the round chip once the red house is knocked; 1.3 s intro banner
+  `ROUND n / 10 · PICK A HOUSE!` / `DOORS OPEN!` / `NO KNOCKS!` / `FIGHT!` / `NICE SWATTING!` /
+  `RED MUSHROOM!` / `RED BONUS!` / `OH NO!` / `COMPLETE!` (`GET READY!` during the intro beat);
+  `FOUND BY <NAME>!` chip (hero-coloured) under the round chip once the red house is opened; a pick
+  status pill under the round chip (`P1: KNOCK A DOOR! · P2: KNOCK A DOOR!` → `P1 KNOCKED #7 · WAITING
+  FOR P2!` / `P2 KNOCKED #12 · WAITING FOR P1!`, accent changes when someone is locked in; hidden outside
+  `pick`); P1/P2 door knock badges on each knocked door (gold P1 / blue P2, both side-by-side when both
+  knocked the same door; depth 2050 above heroes/nameplates/floating text so they stay readable even when
+  a hero stands on the door); 1.3 s intro banner
   `LITTLE HOUSES` + season tagline + `ROUND <N> / 10 · PICK A HOUSE!` where `<N>` is the current round
   (`ROUND 1 / 10` on round 1, `ROUND 2 / 10` on round 2, … `ROUND 10 / 10` on round 10; the plate is sized
   for the widest two-digit label, and the line is re-synced in `startRound()` on every round, so it resets
   to round 1 on Play Again). While the intro banner shows `ROUND <N> / 10 · PICK A HOUSE!`, the top chip
   shows the same round with its intro label `ROUND <N> / 10 · GET READY!`. Engine HUD/overlay sit outside
   the canvas.
-- Transient centre-screen flash banners (`FIGHT! · n SHIITAKE! SWAT THEM!`, `TIME'S UP!` auto-knock /
-  burrow, `RED MUSHROOM!`, `+300 RED BONUS!`, `POINTS WIPED!`) live 800–1250 ms in the delta-driven FX
-  list (depth 2200, below the intro banner at 2300) and are tagged as banners:
+- Transient centre-screen flash banners (`DOORS OPEN! · HOUSE #n!` / `HOUSES #a & #b!`, `NO KNOCKS! ·
+  TIME'S UP! NO DOOR OPENED!`, `FIGHT! · n SHIITAKE! SWAT THEM!`, `TIME'S UP! · THEY BURROWED AWAY!`,
+  `RED MUSHROOM! · FOUND BY <NAME>! [+ n SHIITAKE!]`, `+300 RED BONUS!`, `POINTS WIPED!`) live 650–1250 ms
+  in the delta-driven FX list (depth 2200, below the intro banner at 2300) and are tagged as banners:
   `startRound()` destroys any banner still alive (`clearFlashBanners()`) before the next intro beat, so a
   fast-cleared fight can never leave `FIGHT!` peeking behind the next round's intro banner. Only banners
   are cleared on a round transition; knock puffs, slash/ring FX, hit sparks, `+20`/`-1` floaters, KO and
@@ -138,7 +152,9 @@ controls: {
 | `FIGHT_MS` | 15000 | fight cap; remaining shiitake burrow at 0 for 0 points |
 | `RED_MS` | 10000 | survive with the red mushroom alive |
 | `INTRO_MS` | 1300 | round intro banner, no timers tick |
-| `KNOCK_LOCK_MS` | 450 | knock animation/input lock beat |
+| `DOOR_OPEN_MS` | 450 | doors-open beat (`knock` phase): opened doors shake/open, both players locked |
+| `KNOCK_HOP_MS` | 300 | hero hop when their pending knock registers |
+| `NO_KNOCK_MS` | 700 | `noKnock` beat when pick times out with zero knocks |
 | `FIGHT_END_MS` | 450 | beat after all shiitake die or time out |
 | `ENDING_MS` | 900 | red bonus / red wipe / round-10 finish beat |
 | `MAX_HP` | 5 | refilled at every new pick round and on respawn |
@@ -181,51 +197,85 @@ controls: {
 
 ## Flow / state machine
 
-Phases (`Phase`): `intro → pick → knock → fight → fightEnd → (intro … | ending → finish)` and
-`knock → red → redBonus | redWipe → finish`. Every phase counts down `phaseTimeLeftMs` by clamped frame
-delta (`MAX_FRAME_MS = 100`); `PHASE_MS` holds each length.
+Phases (`Phase`): `intro → pick → (knock | noKnock)`; `knock → fight | red`;
+`fight → fightEnd → (intro … | ending → finish)`; `noKnock → (intro … | ending → finish)`;
+`red → redBonus | redWipe → finish`. Every phase counts down `phaseTimeLeftMs` by clamped frame delta
+(`MAX_FRAME_MS = 100`); `PHASE_MS` holds each length. There is **no auto-knock**: doors only open for
+houses a player actually knocked.
 
 1. **Match start:** red house picked uniformly from 19 (`pickRedHouse`) and kept secret; scores 0; round 1
    intro (1.3 s, both heroes already standing at their plaza spawns, full hearts, timer held, banner
    `LITTLE HOUSES` / season tagline / `ROUND 1 / 10 · PICK A HOUSE!`). Every later round re-enters the same
    intro beat through `startRound()` with its own round number in the banner (`ROUND 2 / 10` … `ROUND 10 /
    10`) and with any leftover flash banner from the previous fight removed first.
-2. **pick (10 s):** heroes move and knock. Near-door highlight: pulsing additive door glow + bouncing
-   prompt chip `F: KNOCK!` (P1) or `Num 0: KNOCK!` (P2) above the house for the nearest uncleared house in
-   reach (both players in reach → the closer one). Timer ticks in the last 3 s.
-3. **Knock resolution (shared by real F/Num 0, pick-timeout auto-knock and debug `knockHouse`):**
-   `resolveKnock(houseNumber, bySide)` requires `phase === 'pick'` and an uncleared house; marks the house
-   cleared, faces the knocker toward the door, sets the 450 ms knock hop animation (`knockMs`), hides the
-   prompt, plays the knock FX/SFX and enters **knock**. If the house is the red house: `redRevealed = true`
-   and `finder = knocker` immediately.
-   - **Pick timeout:** `pickRandomUncleared(cleared)` picks a random uncleared house; the credited side is
-     the player closer to that door at expiry (`autoKnockSide`), exact ties → left side (P1).
-     `TIME'S UP! · AUTO KNOCK!` banner, then the same `resolveKnock`.
-4. **knock (450 ms):** inputs and movement for both players are locked; when it expires →
-   `fight` (wrong house) or `red` (red house).
-5. **fight (15 s):** `spawnShiitakePositions(house, count, rand, avoid)` places 2–4 shiitake at walkable
-   spots around the knocked house (front garden / side strips / lane below), preferring ≥ 64 px from living
-   heroes and ≥ 42 px apart, never inside house bodies/fountain/outside bounds. Shiitake chase the nearest
-   living hero at 78 px/s (see detour below), collide with houses, telegraph contact for 650 ms (`!` bubble
-   + filling bar) then deal 1 heart, knock back and set 1300 ms i-frames; the attacker recovers 420 ms.
-   Hero KO → invisible/respawn timer 1200 ms → respawn at plaza with 5 HP + 1500 ms invulnerability, score
-   kept. Kill = +20 to the final swatter, white hit flash, knockback, poof + `+20` float.
-   - All active shiitake dead → `fightEnd` (450 ms beat, chip `NICE SWATTING!`).
-   - Timer 0 → remaining active shiitake burrow (poof, 0 points), `TIME'S UP! · THEY BURROWED AWAY!`,
-     `fightEnd`.
-6. **fightEnd (450 ms) →** `startRound(round + 1)` (both heroes reset to plaza spawns, alive, 5 HP, timers
-   cleared; cleared houses and scores persist) or, after round 10, **ending** (900 ms) with reason
+2. **pick (10 s):** heroes move and knock. Per-player pending knock state `knocks = { left, right }` (house
+   number or null) plus `knockOrder` (registration order) is reset every round. Near-door highlight:
+   pulsing additive door glow + bouncing prompt chip `F: KNOCK!` (P1) or `Num 0: KNOCK!` (P2) for the
+   nearest uncleared house in reach among **unlocked** living players (both unlocked in reach → the closer
+   one). The prompt normally sits above the roof (`y = house.y - 68`), but when that 28 px prompt rect would
+   overlap a visible top HUD chip (season/round/status/finder) it drops BELOW the door at
+   `y = doorY + 28` (over the front garden/lane, clear of hero feet/weapon/nameplate and top chips) — in
+   practice the row-0 centre houses (house 3 always, and `Num 0: KNOCK!` at houses 2/4 when its wider pill
+   would clip the status pill). Locked-in players get no prompt/glow. The status pill shows who has knocked
+   and who the game is waiting for; P1/P2 badges sit on the knocked doors. Timer ticks in the last 3 s.
+3. **Registering a knock** (shared by real F/Num 0 action presses and debug `knockHouse`): requires
+   `phase === 'pick'`, an integer uncleared house number, a living hero, and `canKnock(knocks, side, phase)`
+   (that player has not knocked yet — locked-in presses do nothing). It records `knocks[side] = house`,
+   appends the side to `knockOrder` (updatePlayers visits left before right, so a true same-frame tie puts
+   P1/left first), starts the 300 ms knock hop, faces the door, wobbles the house door, plays knock SFX/FX,
+   and locks that player in. Knocking a cleared house instead gives the harmless `EMPTY!` puff and does not
+   lock the player in. As soon as **both** players have knocked (same or different houses), `openDoors()`
+   runs immediately — one knock alone never resolves a door.
+4. **openDoors (second knock or pick timeout with at least one knock):** `collectOpenedHouses(knocks,
+   knockOrder)` returns the unique knocked house ids (same-house pairs dedupe to one door). If the red house
+   is among them, `finderFor(knocks, redHouseId, knockOrder)` picks the player whose knock registered first
+   (first-knocker; same-frame tie → P1), and `resolvePickOutcome(opened, redHouseId, finder)` yields
+   `none | fight | red (+ wrongHouses)`. Every opened house is added to `cleared`, wobbles for the beat and
+   shows a door-open doorway overlay; the prompt/glow hides, SFX door-open plays, banner
+   `DOORS OPEN! · HOUSE #n!` / `HOUSES #a & #b!` flashes and the game enters **knock** for 450 ms with the
+   pick timer zeroed/frozen (`hudTimeForPhase` → 0). `redRevealed`/`finder` are set here only when the red
+   house is actually opened.
+5. **knock (450 ms, doors-open beat):** movement and inputs for both players are locked. When it expires
+   the opened houses are boarded (`EMPTY` overlay) and the beat resolves:
+   - **fight:** every opened wrong house rolls its own 2–4 shiitake (`rollShiitakeCounts`, one
+     `randomShiitakeCount` per door) and `spawnShiitakePositions(house, count, rand, avoid)` places them at
+     walkable spots around that house (front garden / side strips / lane below), preferring ≥ 64 px from
+     living heroes and ≥ 42 px apart, never inside house bodies/fountain/outside bounds. Dual wrong doors
+     therefore spawn two combined waves (4–8 shiitake, no total cap; adjacent lots' spots cannot overlap).
+     Phase is **fight** (15 s, `FIGHT! · n SHIITAKE! SWAT THEM!`). Shiitake chase the nearest living hero
+     at 78 px/s (see detour below), collide with houses, telegraph contact for 650 ms (`!` bubble + filling
+     bar) then deal 1 heart, knock back and set 1300 ms i-frames; the attacker recovers 420 ms. Hero KO →
+     invisible/respawn timer 1200 ms → respawn at plaza with 5 HP + 1500 ms invulnerability, score kept.
+     Kill = +20 to the final swatter, white hit flash, knockback, poof + `+20` float.
+     - All active shiitake dead → `fightEnd` (450 ms beat, chip `NICE SWATTING!`).
+     - Timer 0 → remaining active shiitake burrow (poof, 0 points), `TIME'S UP! · THEY BURROWED AWAY!`,
+       `fightEnd`.
+   - **red (10 s):** the red mushroom (3 HP, harmless by contact) spawns in the red house's front garden
+     (`redSpawnPoint`), hops and wanders nervously inside its front garden + lane box (`redWanderBounds`),
+     with orbiting gold sparkles, pulsing target ring, HP pips and the hero-coloured `FOUND BY <NAME>!`
+     chip. If a wrong door was opened in the same beat, its 2–4 shiitake also spawn at the start of the red
+     phase (banner `RED MUSHROOM! · FOUND BY <NAME>! + n SHIITAKE!`) and stay fully active during the red
+     timer: same chase/contact-dangerous AI, swattable by both heroes, kills still +20 to the attacker, and
+     the HUD clock is the red timer (`RED_MS = 10000`). Both end rules are unchanged:
+     - **Timer expires with red alive:** `score[finder] += 300` (finder only), remaining shiitake vanish with
+       a puff for 0 points, `+300 RED BONUS!` banner, float on the finder, red celebrates → **redBonus**
+       (900 ms) → finish with `Red mushroom found by <Name>!`. No more rounds. Timer-wins: the phase check
+       runs before input, so a red at 1 HP still survives when the clock hits 0.
+     - **Swatted to 0 HP (last hit's hero):** `score[killer] = 0` (including any points from shiitake killed
+       earlier, even in the same red phase), no bonus for anyone, other scores unchanged, remaining shiitake
+       vanish for 0 points, `POINTS WIPED! · OH NO! <NAME> SQUISHED IT!`, `0 PTS!` float, red sad poof +
+       burst → **redWipe** (900 ms) → finish with `Red mushroom squished by <Name>!`. Ends the match
+       regardless of round; the engine recomputes the winner (may be a draw).
+6. **Zero-knock pick timeout (`noKnock`, 700 ms):** when the pick timer reaches 0 and neither player
+   knocked, NO door opens: no house is cleared, no shiitake/red spawns, `redRevealed` stays false, scores
+   are unchanged. `TIME'S UP!` SFX, banner `NO KNOCKS! · TIME'S UP! NO DOOR OPENED!`, chip
+   `ROUND n / 10 · NO KNOCKS!`; the round still counts and after 700 ms play advances to the next round
+   (or **ending** with `10 rounds complete` after round 10). One-knock timeouts instead call `openDoors()`
+   and open only the knocked player's door.
+7. **fightEnd / noKnock →** `startRound(round + 1)` (both heroes reset to plaza spawns, alive, 5 HP, pending
+   knocks/locks/badges/door overlays/outcome cleared; cleared houses and scores persist; the intro line and
+   chip update to the new round) or, after round 10, **ending** (900 ms) with reason
    `10 rounds complete`.
-7. **red (10 s):** the red mushroom (3 HP, harmless by contact) spawns in the knocked house's front garden
-   (`redSpawnPoint`), hops and wanders nervously inside its front garden + lane box (`redWanderBounds`),
-   with orbiting gold sparkles, pulsing target ring, HP pips and the hero-coloured `FOUND BY <NAME>!` chip.
-   - **Timer expires with it alive:** `score[finder] += 300` (finder only), `+300 RED BONUS!` banner,
-     float on the finder, red celebrates → **redBonus** (900 ms) → finish with
-     `Red mushroom found by <Name>!`. No more rounds.
-   - **Swatted to 0 HP (last hit's hero):** `score[killer] = 0`, no bonus for anyone, other score unchanged,
-     `POINTS WIPED! · OH NO! <NAME> SQUISHED IT!`, `0 PTS!` float, red sad poof + burst → **redWipe**
-     (900 ms) → finish with `Red mushroom squished by <Name>!`. Ends the match regardless of round; the
-     engine recomputes the winner (may be a draw).
 
 ### Shiitake chase detour
 
@@ -260,7 +310,9 @@ Weather is cosmetic only; it never changes hit zones, timings or AI.
 - Six house palettes (red, blue, green, purple, orange, slate roofs with matching walls/doors/chimneys),
   each drawn as a blocky pitched-roof house with shingled stepped roof, ridge cap, chimney, door + porch
   roof, step, two framed windows, and seasonal dressing. Houses read clearly at 1280×720 and numbers 1–19
-  are always legible on cream door badges.
+  are always legible on cream door badges. A pending knock wobbles the house/door for 320 ms and shows the
+  door knock badges; the doors-open beat shakes each opened house and overlays a procedural open-doorway
+  texture (`TEX.doorOpen`, warm light spilling out) for the 450 ms before the `EMPTY` overlay/spawns.
 - Heroes: 80 px tall (smaller than the platformer's 124 px so the town reads well), each with ground shadow,
   always-visible held weapon (sword / drawn blue power glove / heart wand / flower hammer), hero-tinted
   facing chevron, 80 px swing animation + weapon FX, invulnerability blink, white hurt flash, KO hide and
@@ -286,17 +338,33 @@ drive the real code paths and return `false` when not applicable/ended/destroyed
 ```ts
 interface LittleHousesDebugApi {
   snapshot(): LittleHousesLiveSnapshot | LittleHousesBootSnapshot;
-  knockHouse(houseId: number, byHero?: PlayerId): boolean;   // pick phase only; byHero defaults to leftHero
+  knockHouse(houseId: number, byHero?: PlayerId): boolean;   // records pending knock; byHero defaults to leftHero
   placePlayer(hero: PlayerId, x: number, y: number): boolean; // living active hero -> nearest walkable spot
-  damageShiitake(id: number, amount: number, byHero: PlayerId): boolean;
+  damageShiitake(id: number, amount: number, byHero: PlayerId): boolean; // fight or red phase
   damageRed(amount: number, byHero: PlayerId): boolean;       // red phase only
   setPhaseTimeLeft(ms: number): boolean;                      // clamp 0..PHASE_MS[phase]
 }
 ```
 
+- `knockHouse(houseId, byHero?)` records that active hero's pending knock through the same
+  `registerKnock()` path as the real keys, independent of hero position. It validates pick phase, an
+  uncleared house, that the hero has not knocked yet (and is alive), returns `false` otherwise, and does
+  **not** open doors by itself — unless it is the second player's knock, in which case the normal
+  both-knocked trigger calls `openDoors()` immediately. To exercise a timeout, call `knockHouse` once and
+  `setPhaseTimeLeft(0)` (or use the real keys/clock); to exercise zero knocks, just let the pick clock run
+  out or `setPhaseTimeLeft(0)` with no knocks.
 - Live snapshot (`{ phase, round, phaseTimeLeftMs, resolvedSeason, leftHero, rightHero, sides, scores, hp,
-  maxHp, redHouseId, redRevealed, finder, houses, players, shiitakes, redMushroom, lastReason, input, paused,
-  ended, difficulty }`):
+  maxHp, redHouseId, redRevealed, finder, houses, players, shiitakes, redMushroom, lastReason, input, knocks,
+  lockedIn, knockOrder, openedHouses, pickOutcome, paused, ended, difficulty }`):
+  - `knocks`: all four hero keys → pending knock house number or `null` (inactive heroes always `null`);
+    reset every round. `lockedIn`: all four hero keys → boolean (`knocks[hero] !== null`).
+  - `knockOrder`: sides in registration order (`['left']`, `['left', 'right']`, `['right', 'left']`; left
+    is registered before right within a frame, so a true same-frame tie is `['left', 'right']`).
+  - `openedHouses`: unique house numbers resolved by the latest doors-open beat (empty before it and after
+    the next `startRound`); `pickOutcome`: `'none' | 'fight' | 'red'` for the latest beat (stays set
+    through the fight/red/ending beat until the next round reset). `redRevealed`/`finder` become true/set
+    only in `openDoors()` when the red house is one of the knocked houses.
+  - No auto-knock fields exist (removed with the auto-knock behavior).
   - `houses`: 19 × `{ number, col, row, x, y, doorX, doorY, cleared, isRed }` (`x/y` = lot centre).
   - `players`: the two active players in side order `[{ id, side, tag, x, y, hp, score, alive, facing,
     attacking, cooldownMs, invulnMs, knockMs, respawnMs, weapon, heldVisible, heldTexture, flipX }]`
@@ -326,60 +394,81 @@ interface LittleHousesDebugApi {
 
 ## Tests
 
-`npm test` → **168 tests** passing: 31 `src/engine/config.test.ts` + 9 `src/engine/registry.test.ts`
+`npm test` → **175 tests** passing: 31 `src/engine/config.test.ts` + 9 `src/engine/registry.test.ts`
 (registry order `['platformer', 'little-houses']`, platformer metadata untouched, Little Houses metadata/
 sideKeys/controls/rows/hint) + 88 `src/games/platformer/rules.test.ts` (untouched) +
-**40 `src/games/little-houses/rules.test.ts`**. The 40 new pure tests cover: 20-lot grid/19 unique numbered
+**47 `src/games/little-houses/rules.test.ts`**. The 47 pure tests cover: 20-lot grid/19 unique numbered
 houses/plaza cell/numbering skip/layout validation/lookup+variants; spawns walkable & fountain; movement
 blocking/sliding, bounds clamping, nudge, 4-dir + normalized diagonals, facing, physical key mapping per
 side/hero; season resolution + copy; uniform red-house pick; nearest uncleared house in radius, cleared
-exclusion, tie-break; action outcome per phase (knock/puff/swat/none); knock lock + outcome; auto-knock
-random uncleared + closer/tie credit; timings/rounds 1..10/HUD clock/chip copy/contact windup/contact
-progress; HUD builder (all four keys, inactive zeros); shiitake count endpoints/range, HP per difficulty,
-spawn positions walkable/clear/spread + door-camping fallback, red spawn/wander bounds, detour planning;
-swat table, radial hit test, kill points, balance (+300 = 15 kills, single-fight bounds), score outcomes
-for kills/found/wipe, and ending reasons.
+exclusion, tie-break; action outcome per phase (knock/puff/swat/none); per-player `canKnock` (pick only,
+independent locks); unique `collectOpenedHouses` (same-house dedupe, first-knocked order);
+`shouldOpenDoors` (both knocked early / timeout with a knock / never with zero knocks);
+`resolvePickOutcome` (none / single wrong / dual wrong / red only / red + wrong combined);
+`finderFor` (first knocker on same-red ties, P2-first order, true tie → P1/left, null when red not knocked);
+`rollShiitakeCounts` (independent 2–4 per door, dedupe, seeded); `pickStatusText` (nobody/one/both knocked);
+10 zero-knock rounds consuming all rounds and ending; timings (`DOOR_OPEN_MS` 450, `KNOCK_HOP_MS` 300,
+`NO_KNOCK_MS` 700, `PHASE_MS.knock`/`PHASE_MS.noKnock`) / rounds 1..10 / HUD clock / chip copy (`DOORS
+OPEN!`, `NO KNOCKS!`) / contact windup / contact progress; HUD builder (all four keys, inactive zeros);
+shiitake count endpoints/range, HP per difficulty, spawn positions walkable/clear/spread + door-camping
+fallback, red spawn/wander bounds, detour planning; swat table, radial hit test, kill points, balance
+(+300 = 15 kills, single-fight bounds), score outcomes for kills/found/wipe, and ending reasons. All
+auto-knock helpers/tests (`pickRandomUncleared`, `autoKnockSide`, `knockOutcome`, `KNOCK_LOCK_MS`) are
+removed.
 
-## Browser QA summary (dev :5199 + preview :4195, headless Chromium `--enable-gpu --use-angle=gl`)
+## Browser QA summary (dev :5202 + preview :4197, headless Chromium `--enable-gpu --use-angle=gl`)
 
-- `npm run typecheck` clean; `npm run build` OK (only the known Phaser chunk-size warning); `dist/` grep for
-  `__minigameDebug|__platformerDebug|__littleHousesDebug|setEnemyFuse` → no matches.
-- Lobby: 2 game cards; platformer default unchanged (ROUND LENGTH visible, 3 rows, Jump labels); Little
-  Houses hides ROUND LENGTH, 2 rows per active hero, correct hint; switching back restores ROUND LENGTH.
-- Seasons: fixed spring/summer/autumn/winter runs show distinct palettes, snowy roofs, weather particles
-  (≈3000 changed pixels in 0.45 s while playing; 0 pixel change across 0.7 s while paused); random season
-  rolled 4 different seasons over 4 Play Again runs.
-- Real keys: P1 WASD + F and P2 arrows + Num 0 move 4-dir, slide on house walls (stops at `x = 69` left of
-  house 6), clamp to bounds; near-door prompt appears only in range; P1 and P2 both knocked houses with
-  their real action keys; simultaneous F + Num 0 resolved exactly one house; cleared house re-knock puffed
-  without resolving; all ten mapped codes are `preventDefault`ed while playing, `P`/`Esc` and Ctrl chords
-  are not.
-- Fight: wrong house spawned 2–4 shiitake (normal HP 3, hard HP 4); real swats verified for Mario (sword,
-  1 dmg, 300 ms cd, +20 per kill, 2 kills = +40), Luigi (glove, 2 dmg −2, 600 ms cd, press inside cd blocked, second swing hit two in reach and killed one for +20),
-  Peach (wand pulse, 1 dmg, 420 ms cd, blocked presses inside cooldown), Daisy (hammer, 2 dmg, 650 ms cd,
-  2 kills = +40); contact windup → 1 heart + 1300 ms i-frames (hits ≈ 1.95 s apart when re-placed in
-  contact) → KO (held hidden, respawnMs 1200) → respawn at plaza with 5 HP and 1500 ms invulnerability;
-  fight timeout burrowed 4 shiitake for 0 points; shiitake chase reaches heroes from every tested house
-  (detour fix verified across rows 0–3); rounds 1→10 with resets and persistent cleared houses; 10-round
-  auto-timeout smoke finished with `10 rounds complete`, reason shown, kicker `ROUND COMPLETE · HARD ·
-  WINTER` (no duration).
-- Red flows: P1 (Peach) knocked the red house with real F → `finder = peach`, red phase 10 s, 0 shiitake;
-  timer expiry → Peach +300 only, `Red mushroom found by Peach!`, results `WINNER: PEACH`; P2 (Daisy)
-  knocked the red house with real Num 0 → Daisy hammer (2) + Daisy hammer again (real, 2 kills) → Daisy's
-  20 points wiped to 0, Mario's 40 kept, `Red mushroom squished by Daisy!`, results `WINNER: MARIO`; red
-  contact never hurt a hero sitting on it (hp 5, invuln 0); auto-knock at pick timeout credited the closer
-  player each round (tie → P1) and auto-knocking the red house credited the finder correctly (P2 closer →
-  Daisy +300; tie at the same spot → P1 Peach +300).
-- Robustness: P / Esc / HUD Pause freeze timer, AI, red movement and pixels (pixel diff 0) and resume
-  continues; blur auto-pauses; Play Again resets round/scores/HP/cleared/red house with same roster &
-  season; visibility `visibilitychange` listeners stay 1 (lobby/results) ↔ 2 (playing) across replays and
-  return to 1 after Quit/destroy; Quit mid-fight and mid-red leave no hook and lobby starts cleanly.
-- Preview build: all three debug hooks undefined in lobby and in play; lobby/controls/ROUND LENGTH hidden
-  work; real movement + timer countdown + auto-knock fight with real AI damage works; 0 console
-  errors/warnings/404s in dev and preview runs.
+- `npm run typecheck` clean; `npm test` 175/175 passing; `npm run build` OK (only the known Phaser
+  chunk-size warning); `dist/` grep for
+  `__littleHousesDebug|__minigameDebug|__platformerDebug|setEnemyFuse` → no matches.
+- Pick/knock real keys (dev): P1 walked to a wrong door and pressed F → pending knock registered, phase
+  stayed `pick`, door not cleared/opened, P1 `lockedIn` true, P2 false, timer still counting (`00:08`),
+  status pill `P1 KNOCKED #7 · WAITING FOR P2!`, P1 badge on the door, prompt gone for P1; P1's further F
+  presses (same door and another door) did nothing; P2 walked to another door and pressed Num 0 → as soon
+  as P2's knock registered the HUD froze to `00:00`, chip `DOORS OPEN!` / banner `DOORS OPEN! · HOUSES
+  #a & #b!` + door-open overlay/wobble played, `openedHouses = [a, b]`; fight spawned 2–4 shiitake per door
+  (observed 3 + 4 = 7, normal HP 3, 15 s timer); debug kill +20; fight timeout burrowed leftovers, round 2
+  reset knocks/locks/timers and kept cleared houses/scores; knocked cleared house puffed and did not lock;
+  same-house dual knock (both at door 1) opened one door with one 2–4 wave and both P1+P2 badges during the
+  open beat.
+- Timeouts (real clock): P1-only knock stayed `pick` for ~7 s (no early open/auto-knock), then at 9.6 s
+  timeout opened P1's door alone into a 2–4 fight wave; zero-knock round stayed untouched for 7 s, then
+  entered `noKnock` (`redRevealed=false`, `finder=null`, `redMushroom=null`, no shiitake, no house cleared,
+  scores 0, HUD `00:00`, chip/banner `NO KNOCKS! · TIME'S UP! NO DOOR OPENED!`) and incremented to round 2
+  with heroes reset to the plaza at 5 HP; 10 fast empty rounds via `setPhaseTimeLeft` all entered `noKnock`
+  with nothing opened/cleared/scored and finished with `10 rounds complete`, `DRAW!`, scores 0–0, kicker
+  `ROUND COMPLETE · NORMAL · SPRING`.
+- Red flows: P1 knocked red, P2 knocked a wrong house → `DOORS OPEN!`, then red phase 10 s (`00:10` HUD)
+  with `finder = P1`, red 3 HP alive, P2's wrong-house wave (2–4, observed 4) active during red (chased,
+  damaged P2 by contact, real Mario F swat killed one for +20); surviving the red clock gave finder
+  +300 on top of the +20 (320–0), remaining shiitake vanished with 0 points/kept score, `Red mushroom
+  found by Mario!`, results `WINNER: MARIO`. Mixed red+wrong with red killed: P2 killed a shiitake (+20),
+  P1 killed one (+20) then `damageRed(3, P1)` → `redWipe`, P1's score 0 (including the +20), P2's 20 kept,
+  remaining shiitake vanished for 0, `Red mushroom squished by Mario!`, results `WINNER: LUIGI` (20–0).
+  Only P2 knocked red and P1 did not → pick timeout opened red alone, finder P2; red at 1 HP with timer 0
+  survived (`+300` P2, `Red mushroom found by Luigi!`, `WINNER: LUIGI`) — timer beats kill. Both knocked
+  the same red house: P1 first → finder P1 (`knockOrder ['left','right']`, +300 P1 only); P2 first →
+  finder P2 (`['right','left']`); both keys dispatched in the same task/frame → order `['left','right']`,
+  finder P1. `FOUND BY <NAME>!` chip only appears once the red door is opened, never while a knock is
+  pending.
+- Robustness: P paused while waiting after one knock (timer 9567.35 frozen across 0.7 s, knocks/openings
+  unchanged) and resumed; P paused during the doors-open beat (phase `knock`, 366.66 ms frozen across
+  0.6 s, opened houses kept) and resumed into fight; P paused during fight and during red (timer, shiitake
+  and red positions frozen) and resumed; Play Again from results created a fresh round 1 with 0 scores, no
+  knocks/locks/cleared, no outcome/finder, heroes at plaza 5 HP and real F knock worked; Brawl regression
+  smoke booted with `__platformerDebug` and no errors; dev run had 0 console errors/warnings/404s.
+- Preview build (:4197): all three debug hooks undefined in lobby and during play; real-key run P1 moved
+  with WASD to house 7, pressed F → pending state (`P1 KNOCKED #7 · WAITING FOR P2!`, P1 badge, timer
+  `00:08`/`00:06`, doors not open); P2 moved with arrows + Num 0 → `DOORS OPEN!` beat with HUD `00:00`
+  then `FIGHT! · 2 SHIITAKE!`; one-knock-only run stayed pending past 5 s then opened into a fight at the
+  real 10 s timeout; zero-knock run (autumn) showed the `NO KNOCKS!` beat at `00:00` and returned to
+  round 2 intro (`00:10`); 0 console errors/warnings/404s.
 
-Screenshots from the QA run live in `/tmp/opencode/b6-*.png` (lobby, four seasons, intro banner, door
-prompt, knock beat, fights, red phase/bonus/wipe, results, paused states, production run).
+Screenshots from this QA run live in `/tmp/opencode/b7-*.png` (dev: prompt, pending P1, locked P1 at
+another door, doors-open beat, dual 7-shiitake fight, same-door pending/open/fight, timeout waiting/open/
+fight, no-knock banner, round-2 intro, red pending/mixed/redBonus/redWipe/results, same-red both orders and
+same-frame, paused waiting/open beat/fight/red, 10-empty-round results, Brawl smoke; prod: P1 pending,
+doors-open, fight, timeout pending/open/fight, no-knock, round-2 intro).
 
 ## Deviations, shortcuts & known limitations
 
@@ -390,8 +479,19 @@ prompt, knock beat, fights, red phase/bonus/wipe, results, paused states, produc
   (a deliberate readable compromise); row 3 houses have a shallower red-mushroom wander box (28 px tall)
   because the bottom play bound cuts the lane short — it still wanders/hops sideways across the full
   172 px width.
-- **Row 3 knock prompt**: prompts sit above the roof (`house.y - 68`), so for row 0 they appear in the top
-  road strip and for rows 1–3 over the lane above; always on-screen.
+- **Knock prompt / badges layering**: prompts sit above the roof (`house.y - 68`), so for row 0 they appear
+  in the top road strip and for rows 1–3 over the lane above; always on-screen. Prompts whose above-roof
+  rect (`promptW` from its text + 22 px pad, 28 px tall) intersects a visible top chip are moved below the
+  door at `y = doorY + 28` (inset clears the house shadow, hero feet at the door, and the plaza nameplate;
+  depth 1700 stays above heroes/houses and below nameplates) — fixes the old house-3 case where the
+  round/status chips (y 28 / y 62) completely covered `F: KNOCK!` / `Num 0: KNOCK!`. Prompt/chip overlap is
+  evaluated after `updateChips()` each frame so dynamic status-pill widths are current. When both heroes
+  stand on the exact same door the above-roof prompt can still sit behind nameplates (depth 1700 vs 1800);
+  the P1/P2 door knock badges were raised to depth 2050 so they stay readable above heroes/nameplates. The
+  pick status pill (depth 2100, y 62) slightly overlaps the top edge of row-0 roofs but stays clear of
+  doors/numbers.
+- **No auto-knock**: doors open only for houses a player actually knocked; a zero-knock timeout always
+  burns the round with no house cleared and no score change (10 such rounds → `10 rounds complete`).
 - **No projectile**: Peach's swat is a radial heart pulse (as specified), not a projectile.
 - **Shiitake AI** is direct chase plus wall detour (no full pathfinding). In open lanes and around every
   house it reaches the heroes; a hero standing in a spot reachable only by a very long maze-like detour
@@ -403,7 +503,7 @@ prompt, knock beat, fights, red phase/bonus/wipe, results, paused states, produc
   is a direct copy of the platformer's verified pattern.
 - **P2 needs a numpad** for `Numpad0` (same limitation as the platformer); internal-audio SFX could not be
   listened to in headless QA (all SFX calls are try/catch-guarded and ran without console errors).
-- `dist/` was rebuilt by `npm run build` as part of verification; no source outside
-  `src/games/little-houses/**`, `src/engine/registry.ts`, `src/engine/registry.test.ts` and this doc was
-  modified. README, AGENTS.md, ENGINE_CONTRACT.md and PLATFORMER.md were intentionally left for the docs
-  sync.
+- `dist/` was rebuilt by `npm run build` as part of verification; only `src/games/little-houses/**` and
+  this doc were modified in this pass. README, AGENTS.md, ENGINE_CONTRACT.md and PLATFORMER.md were
+  intentionally left for the docs sync (note: AGENTS.md/ENGINE_CONTRACT.md still describe the old
+  auto-knock fields/test counts until that sync).

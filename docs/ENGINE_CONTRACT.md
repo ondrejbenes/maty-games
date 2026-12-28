@@ -14,10 +14,16 @@ Daisy), swappable hero/keyboard sides and seasons.
   arena layouts, Boo Phantoms, the rare fused Bob-omb (defuse for points or flee its blast) and 1/2/5 min
   round lengths. Gameplay rules, constants and dev hook: `docs/PLATFORMER.md`.
 - **Little Houses** is a near-top-down 5×4 town with 19 numbered houses + central plaza, 10-round match
-  structure, a 10 s pick / 15 s fight / 10 s red phase cycle, shiitake swats (Mario/Luigi/Peach/Daisy),
-  the hidden red mushroom (+300 if it survives; squishing it wipes the killer's whole score to 0), four
-  seasons/weather and **no round length** (`usesRoundLength: false`). Gameplay rules/constants and dev
-  hook: `docs/LITTLE_HOUSES.md`.
+  structure, and a 10 s pick / 15 s fight / 10 s red phase cycle. During pick each player may register at
+  most one **pending knock** on an uncleared door (they lock in); there is **no auto-knock** — doors open
+  together once both players have knocked (same or different houses) or at the 10 s timeout for any
+  houses actually knocked, while a zero-knock timeout burns the round with a `NO KNOCKS!` beat (no house
+  cleared, no spawns, no score change). Opened wrong houses each spawn their own 2–4 shiitake for the
+  fight; if the red house opens, its 10 s red phase starts with the first knocker as finder (same-frame
+  tie → P1) and any wrong-door shiitake also stay active during it. Red mushroom surviving → finder
+  +300; squishing it wipes the killer's whole score to 0; shiitake swats per hero (Mario/Luigi/Peach/
+  Daisy); four seasons/weather; **no round length** (`usesRoundLength: false`). Gameplay rules/constants
+  and dev hook: `docs/LITTLE_HOUSES.md`.
 
 All four hero sprites are canonically right-facing (Mario's photo cutout is mirrored before the M is
 drawn; Luigi's photographed power glove is removed from the sprite and drawn in-game). This document
@@ -53,11 +59,11 @@ src/games/platformer/art.ts    procedural canvas textures (backdrops per season/
 src/games/platformer/sfx.ts    WebAudio-synth SFX (incl. Bob-omb ignite/fuse beep/explosion)
 src/games/platformer/rules.test.ts pure gameplay rule tests (88 tests)
 src/games/little-houses/index.ts  littleHousesGame definition (usesRoundLength: false, 4-dir sideKeys/controls) + create(ctx), season resolution, pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
-src/games/little-houses/rules.ts  pure constants + helpers (5×4 town grid/19 houses+plaza, collision/movement, seasons, phases/timings, red-house pick, knock/auto-knock, shiitake/swat/red outcomes, score helpers, chase detour, input sides)
+src/games/little-houses/rules.ts  pure constants + helpers (5×4 town grid/19 houses+plaza, collision/movement, seasons, phases/timings, red-house pick, pending knocks/doors-open/finder/outcome helpers, shiitake/swat/red outcomes, score helpers, chase detour, input sides)
 src/games/little-houses/scene.ts  LittleHousesScene (Phaser.Scene): phase state machine, input, hero/shiitake/red entities, FX, weather, HUD push, debug methods
 src/games/little-houses/art.ts    procedural town/season backdrop, houses, fx, enemy, weather textures
 src/games/little-houses/sfx.ts    WebAudio-synth SFX (knock, door, swat, hit, pop, hurt, KO, respawn, fanfare/bonus/sad, tick, time-up)
-src/games/little-houses/rules.test.ts pure Little Houses rule tests (40 tests)
+src/games/little-houses/rules.test.ts pure Little Houses rule tests (47 tests)
 public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification)
 assets/                        source photos + assets/processed/ sprite scripts and previews
 docs/ENGINE_CONTRACT.md        this file
@@ -449,8 +455,8 @@ still owns its actual keyboard handling and ignores unused `config.durationSec` 
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **168 tests** today —
-  31 config + 9 registry (engine 40), 88 platformer rules (`platformer/rules.test.ts`) and 40 Little
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **175 tests** today —
+  31 config + 9 registry (engine 40), 88 platformer rules (`platformer/rules.test.ts`) and 47 Little
   Houses rules (`little-houses/rules.test.ts`). Pure gameplay helpers can be tested the same way.
   Because `registry.test.ts` imports the registered game definitions (and asserts order
   `['platformer', 'little-houses']`), every game `index.ts` must be Node-import-safe (no top-level
@@ -489,15 +495,20 @@ still owns its actual keyboard handling and ignores unused `config.durationSec` 
   snapshots expose `resolvedSeason`, `layoutId`, `layoutName`, `leftHero`, `rightHero`, `sides`.
   See `docs/PLATFORMER.md` for the full API and snapshot shape.
 - Little Houses exposes `window.__littleHousesDebug` in dev builds only (gated by `import.meta.env.DEV`,
-  deleted on destroy): `snapshot()`, `knockHouse(houseId, byHero?)` (pick phase only; `byHero` defaults
-  to `leftHero`), `placePlayer(hero, x, y)`, `damageShiitake(id, amount, byHero)`, `damageRed(amount,
-  byHero)` (red phase only), `setPhaseTimeLeft(ms)` (clamped to the current phase length). Live
-  snapshots include `phase`, `round`, `phaseTimeLeftMs`, `resolvedSeason`, `leftHero`, `rightHero`,
-  `sides`, `scores`/`hp`/`maxHp` (all four keys, inactive 0), `redHouseId`, `redRevealed`, `finder`,
-  `houses`, `players` (active two in side order with weapon/held fields), `shiitakes`, `redMushroom`,
-  `lastReason`, `input` (`held`, `left`, `right`), `paused`, `ended`, `difficulty`; booting/destroyed
-  snapshots return `resolvedSeason`, `leftHero`, `rightHero`, `sides`, `roster`. See
-  `docs/LITTLE_HOUSES.md` for full shapes.
+  deleted on destroy): `snapshot()`, `knockHouse(houseId, byHero?)` (records a **pending** knock through
+  the real `registerKnock` path: pick phase only, integer uncleared house, living active hero not yet
+  knocked; `byHero` defaults to `leftHero`; does not open doors alone — a second player's knock or the
+  pick timeout triggers the normal open), `placePlayer(hero, x, y)`, `damageShiitake(id, amount,
+  byHero)`, `damageRed(amount, byHero)` (red phase only), `setPhaseTimeLeft(ms)` (clamped to the current
+  phase length). Live snapshots include `phase`, `round`, `phaseTimeLeftMs`, `resolvedSeason`,
+  `leftHero`, `rightHero`, `sides`, `scores`/`hp`/`maxHp` (all four keys, inactive 0), `redHouseId`,
+  `redRevealed`, `finder`, `houses`, `players` (active two in side order with weapon/held fields),
+  `shiitakes`, `redMushroom`, `lastReason`, `input` (`held`, `left`, `right`), `knocks` (all four hero
+  keys → pending knock house or `null`), `lockedIn` (all four keys → boolean), `knockOrder` (sides in
+  registration order), `openedHouses` (unique houses from the latest doors-open beat), `pickOutcome`
+  (`'none' | 'fight' | 'red'`), `paused`, `ended`, `difficulty`; booting/destroyed snapshots return
+  `resolvedSeason`, `leftHero`, `rightHero`, `sides`, `roster`. See `docs/LITTLE_HOUSES.md` for full
+  shapes.
 - None of the debug hooks (`__minigameDebug`, `__platformerDebug`, `__littleHousesDebug`) is installed in
   production builds (`vite build`); keep new hooks dev-only, minimal, and cleaned up on destroy.
   `setEnemyFuse` and the other dev-hook identifiers are absent from the production bundle.
