@@ -7,6 +7,7 @@ export const TEX = {
   bg: (season: SeasonId) => `lh-bg-${season}`,
   house: (season: SeasonId, variant: number) => `lh-house-${season}-${variant % 6}`,
   cleared: 'lh-cleared',
+  doorOpen: 'lh-door-open',
   doorGlow: 'lh-door-glow',
   fountain: 'lh-fountain',
   px: 'lh-px',
@@ -668,6 +669,17 @@ function drawClearedOverlay(g: Ctx): void {
   R(52, 0, 8, 1, 'rgba(240, 248, 255, 0.6)');
 }
 
+/** Open doorway shown during the doors-open beat (warm light spilling out). */
+function drawDoorOpen(g: Ctx): void {
+  px(g, 0, 0, 26, 30, INK);
+  px(g, 2, 2, 22, 26, '#2a1a10');
+  px(g, 4, 4, 18, 22, '#4a2c14');
+  px(g, 6, 6, 14, 18, '#6b3f1c');
+  px(g, 8, 8, 10, 14, '#ffd76a');
+  px(g, 10, 10, 6, 10, '#fff3b6');
+  px(g, 2, 24, 22, 4, '#ffe066');
+}
+
 function drawDoorGlow(g: Ctx): void {
   oct(g, 0, 0, 72, 56, 14, 'rgba(255, 224, 102, 0.16)');
   oct(g, 8, 6, 56, 44, 10, 'rgba(255, 224, 102, 0.28)');
@@ -1152,6 +1164,7 @@ export function buildTextures(scene: Phaser.Scene, season: SeasonId): void {
     canvasTexture(scene, TEX.house(season, v), HOUSE_TEX_W, HOUSE_TEX_H, (g) => drawHouse(g, season, v));
   }
   canvasTexture(scene, TEX.cleared, HOUSE_TEX_W, HOUSE_TEX_H, drawClearedOverlay);
+  canvasTexture(scene, TEX.doorOpen, 26, 30, drawDoorOpen);
   canvasTexture(scene, TEX.doorGlow, 72, 56, drawDoorGlow);
   canvasTexture(scene, TEX.fountain, 104, 76, drawFountain);
   canvasTexture(scene, TEX.px, 8, 8, (g) => drawPx(g, 8, 8));

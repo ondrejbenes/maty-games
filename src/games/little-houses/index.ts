@@ -27,7 +27,10 @@ export type LittleHousesDebugSnapshot = LittleHousesLiveSnapshot | LittleHousesB
 export interface LittleHousesDebugApi {
   /** Current match state, or `{ phase: 'booting' | 'destroyed', ... }` when no scene is live. */
   snapshot(): LittleHousesDebugSnapshot;
-  /** Knocks `houseId` through the real pick-resolution path (works regardless of hero position); only during a pick. */
+  /**
+   * Records `byHero`'s pending knock on `houseId` through the real pick path (position-independent; pick
+   * phase only). It does not open doors by itself unless it is the second knock, which opens both doors.
+   */
   knockHouse(houseId: number, byHero?: PlayerId): boolean;
   /** Moves a living active hero to the nearest walkable spot to (x, y). */
   placePlayer(hero: PlayerId, x: number, y: number): boolean;

@@ -314,8 +314,12 @@ export const PICK_MS = 10000;
 export const FIGHT_MS = 15000;
 export const RED_MS = 10000;
 export const INTRO_MS = 1300;
-/** Inputs stay locked this long after a knock so two actions can never resolve the same pick. */
-export const KNOCK_LOCK_MS = 450;
+/** Doors-open beat: both players are locked while the knocked doors shake open together. */
+export const DOOR_OPEN_MS = 450;
+/** Little hop a hero does when their knock registers. */
+export const KNOCK_HOP_MS = 300;
+/** Beat shown when the pick timer expires and neither player knocked. */
+export const NO_KNOCK_MS = 700;
 /** Short beat after a fight ends (all dead or timed out) before the next round. */
 export const FIGHT_END_MS = 450;
 /** Ending beat for red bonus / red wipe / round-10 finish before results. */
@@ -323,13 +327,13 @@ export const ENDING_MS = 900;
 /** How long a poofing / burrowing shiitake stays visible before it is removed. */
 export const POOF_MS = 320;
 
-export type Phase = 'intro' | 'pick' | 'knock' | 'fight' | 'fightEnd' | 'red' | 'redBonus' | 'redWipe' | 'ending';
-export type PendingKnock = 'fight' | 'red';
+export type Phase = 'intro' | 'pick' | 'knock' | 'noKnock' | 'fight' | 'fightEnd' | 'red' | 'redBonus' | 'redWipe' | 'ending';
 
 export const PHASE_MS: Record<Phase, number> = {
   intro: INTRO_MS,
   pick: PICK_MS,
-  knock: KNOCK_LOCK_MS,
+  knock: DOOR_OPEN_MS,
+  noKnock: NO_KNOCK_MS,
   fight: FIGHT_MS,
   fightEnd: FIGHT_END_MS,
   red: RED_MS,
@@ -356,7 +360,9 @@ export function phaseChipText(round: number, phase: Phase): string {
     case 'pick':
       return `${prefix} · PICK A HOUSE!`;
     case 'knock':
-      return `${prefix} · KNOCK KNOCK!`;
+      return `${prefix} · DOORS OPEN!`;
+    case 'noKnock':
+      return `${prefix} · NO KNOCKS!`;
     case 'fight':
       return `${prefix} · FIGHT!`;
     case 'fightEnd':
@@ -372,28 +378,98 @@ export function phaseChipText(round: number, phase: Phase): string {
   }
 }
 
-/** Pick timeout / auto-knock helpers. */
 export function pickRedHouse(rand: () => number = Math.random): number {
   const raw = rand();
   const r = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999) : 0;
   return 1 + Math.min(HOUSE_COUNT - 1, Math.floor(r * HOUSE_COUNT));
 }
 
-export function pickRandomUncleared(cleared: Iterable<number>, rand: () => number = Math.random): HouseSpec | null {
-  const taken = cleared instanceof Set ? (cleared as Set<number>) : new Set(cleared);
-  const open = HOUSES.filter((house) => !taken.has(house.number));
-  if (open.length === 0) return null;
-  const raw = rand();
-  const r = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999) : 0;
-  return open[Math.min(open.length - 1, Math.floor(r * open.length))]!;
+/** Each player's pending knock for the current pick round: a house number, or null when not knocked yet. */
+export interface KnockState {
+  left: number | null;
+  right: number | null;
 }
 
-/** Auto-knock credit: the player closer to that door at expiry; exact ties go to the left side (P1). */
-export function autoKnockSide(doorX: number, doorY: number, left: { x: number; y: number }, right: { x: number; y: number }): ControlSide {
-  const dl = Math.hypot(left.x - doorX, left.y - doorY);
-  const dr = Math.hypot(right.x - doorX, right.y - doorY);
-  if (!Number.isFinite(dl) || !Number.isFinite(dr)) return 'left';
-  return dl <= dr ? 'left' : 'right';
+export function noKnocks(): KnockState {
+  return { left: null, right: null };
+}
+
+/** A player may knock at most once per pick round (the lock is per player, not shared). */
+export function canKnock(knocks: KnockState, side: ControlSide, phase: Phase): boolean {
+  return phase === 'pick' && knocks[side] === null;
+}
+
+/** Unique houses knocked by either player, in `order` (first-knocked) then side order; same-house pairs dedupe. */
+export function collectOpenedHouses(knocks: KnockState, order: readonly ControlSide[] = ['left', 'right']): number[] {
+  const opened: number[] = [];
+  for (const side of order) {
+    const house = knocks[side];
+    if (house !== null && !opened.includes(house)) opened.push(house);
+  }
+  for (const side of ['left', 'right'] as const) {
+    const house = knocks[side];
+    if (house !== null && !opened.includes(house)) opened.push(house);
+  }
+  return opened;
+}
+
+/** Doors open as soon as both players have knocked, or at timeout when at least one player knocked. */
+export function shouldOpenDoors(knocks: KnockState, timeLeftMs: number): boolean {
+  if (collectOpenedHouses(knocks).length === 0) return false;
+  if (knocks.left !== null && knocks.right !== null) return true;
+  return Number.isFinite(timeLeftMs) && timeLeftMs <= 0;
+}
+
+/**
+ * Red-house finder: the player who knocked the red house, or — when both knocked the same red house —
+ * whoever's knock registered first in `order` (scene records left before right within a frame, so a true
+ * tie goes to P1/left).
+ */
+export function finderFor(knocks: KnockState, redHouseId: number, order: readonly ControlSide[] = ['left', 'right']): ControlSide | null {
+  for (const side of order) {
+    if (knocks[side] === redHouseId) return side;
+  }
+  for (const side of ['left', 'right'] as const) {
+    if (knocks[side] === redHouseId) return side;
+  }
+  return null;
+}
+
+export type PickOutcome =
+  | { kind: 'none' }
+  | { kind: 'fight'; houses: number[] }
+  | { kind: 'red'; redHouseId: number; finder: PlayerId | null; wrongHouses: number[] };
+
+/** What the opened doors resolve to: nothing, a fight over all wrong houses, or red (+ any wrong houses). */
+export function resolvePickOutcome(opened: readonly number[], redHouseId: number, finder: PlayerId | null = null): PickOutcome {
+  const unique = [...new Set(opened)];
+  if (unique.length === 0) return { kind: 'none' };
+  if (unique.includes(redHouseId)) {
+    return { kind: 'red', redHouseId, finder, wrongHouses: unique.filter((n) => n !== redHouseId) };
+  }
+  return { kind: 'fight', houses: unique };
+}
+
+/** Status pill copy during pick: who has knocked and who the game is waiting for. */
+export function pickStatusText(knocks: KnockState): string {
+  const left = knocks.left;
+  const right = knocks.right;
+  if (left === null && right === null) return 'P1: KNOCK A DOOR! · P2: KNOCK A DOOR!';
+  if (left !== null && right === null) return `P1 KNOCKED #${left} · WAITING FOR P2!`;
+  if (left === null && right !== null) return `P2 KNOCKED #${right} · WAITING FOR P1!`;
+  return `P1 KNOCKED #${left} · P2 KNOCKED #${right}!`;
+}
+
+/** Per-door shiitake roll (2-4 each, independent per opened house; duplicate house ids are ignored). */
+export function rollShiitakeCounts(houseIds: readonly number[], rand: () => number = Math.random): { houseId: number; count: number }[] {
+  const seen = new Set<number>();
+  const waves: { houseId: number; count: number }[] = [];
+  for (const houseId of houseIds) {
+    if (seen.has(houseId)) continue;
+    seen.add(houseId);
+    waves.push({ houseId, count: randomShiitakeCount(rand) });
+  }
+  return waves;
 }
 
 // ---------------------------------------------------------------- doors & knocking
@@ -465,12 +541,7 @@ export function resolveAction(
   return { kind: 'none' };
 }
 
-/** After the 450 ms knock beat: the red house starts the red phase, any other house starts a fight. */
-export function knockOutcome(isRed: boolean): PendingKnock {
-  return isRed ? 'red' : 'fight';
-}
-
-/** Round counter after a fight beat: next round number, or null when round 10 just finished. */
+/** Round counter after a fight / no-knock beat: next round number, or null when round 10 just finished. */
 export function nextRound(round: number): number | null {
   if (!Number.isFinite(round) || round < 1) return 1;
   return round >= TOTAL_ROUNDS ? null : Math.floor(round) + 1;

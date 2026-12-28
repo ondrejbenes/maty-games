@@ -1,12 +1,13 @@
 import Phaser from 'phaser';
 import type { ControlSide, Difficulty, HudState, MatchResult, PlayerId, Scores, SeasonId } from '../../engine/types';
-import { PLAYERS, getActiveHeroes, getSides } from '../../engine/config';
+import { PLAYERS, PLAYER_IDS, getActiveHeroes, getSides } from '../../engine/config';
 import { makeResult } from '../../engine/result';
 import { TEX, buildTextures } from './art';
 import type { Sfx } from './sfx';
 import {
   CONTACT_DAMAGE,
   CONTACT_WINDUP_MS,
+  DOOR_OPEN_MS,
   ENDING_MS,
   FIGHT_END_MS,
   FIGHT_MS,
@@ -16,9 +17,10 @@ import {
   HURT_KNOCKBACK_SPEED,
   INTRO_MS,
   KNOCKBACK_DECAY_MS,
-  KNOCK_LOCK_MS,
+  KNOCK_HOP_MS,
   KNOCK_RADIUS,
   MAX_HP,
+  NO_KNOCK_MS,
   OBSTACLES,
   PHASE_MS,
   PICK_MS,
@@ -52,32 +54,36 @@ import {
   applyRedFound,
   applyRedWipe,
   applyShiitakeKill,
-  autoKnockSide,
   buildHud,
+  canKnock,
+  collectOpenedHouses,
   contactProgress,
   detourPlan,
+  finderFor,
   getHouse,
   heroMap,
   heroTag,
   hudTimeForPhase,
-  knockOutcome,
   moveVector,
   moveWithCollision,
   nearestKnockableHouse,
   nextFacing,
   nextRound,
+  noKnocks,
   nudgeToWalkable,
   phaseChipText,
-  pickRandomUncleared,
   pickRedHouse,
+  pickStatusText,
   positionFree,
-  randomShiitakeCount,
   redFoundReason,
   redSpawnPoint,
   redSquishedReason,
   redWanderBounds,
   resolveAction,
+  resolvePickOutcome,
+  rollShiitakeCounts,
   seasonTagline,
+  shouldOpenDoors,
   shiitakeHp,
   shiitakeKillPoints,
   sideInput,
@@ -86,8 +92,9 @@ import {
   targetInSwatRange,
   type Facing,
   type HouseSpec,
+  type KnockState,
   type Phase,
-  type PendingKnock,
+  type PickOutcome,
   type SideInput,
 } from './rules';
 
@@ -111,6 +118,8 @@ const PROMPT_DEPTH = 1700;
 const NAME_DEPTH = 1800;
 const WARN_DEPTH = 1850;
 const FLOAT_DEPTH = 1900;
+/** Door knock badges: above heroes/nameplates/floating text, below the HUD chips. */
+const BADGE_DEPTH = 2050;
 const CHIP_DEPTH = 2100;
 const BANNER_DEPTH = 2200;
 const INTRO_DEPTH = 2300;
@@ -232,6 +241,16 @@ export interface LittleHousesSnapshot {
   redMushroom: RedSnapshot | null;
   lastReason: string;
   input: InputSnapshot;
+  /** Pending knock house per hero for the current round (inactive heroes null), reset every round. */
+  knocks: Record<PlayerId, number | null>;
+  /** Heroes whose knock is registered and who therefore cannot knock again this round. */
+  lockedIn: Record<PlayerId, boolean>;
+  /** Sides in knock-registration order (first knocker first; left before right within a frame). */
+  knockOrder: ControlSide[];
+  /** Unique knocked houses resolved at the doors-open beat (empty before it / after round reset). */
+  openedHouses: number[];
+  /** Outcome of the latest doors-open beat. */
+  pickOutcome: 'none' | 'fight' | 'red';
 }
 
 // ---------------------------------------------------------------- runtime types
@@ -323,9 +342,14 @@ interface RedRuntime {
 interface HouseRuntime {
   spec: HouseSpec;
   img: Phaser.GameObjects.Image;
+  doorOpen: Phaser.GameObjects.Image;
   overlay: Phaser.GameObjects.Image;
   sign: Phaser.GameObjects.Container;
   badge: Phaser.GameObjects.Container;
+  knockBadge: Record<ControlSide, Chip>;
+  /** Remaining door-knock / doors-open wobble (ms); decays to 0 and rests at the lot centre. */
+  wobbleMs: number;
+  wobbleTotalMs: number;
 }
 
 interface WeatherParticle {
@@ -392,7 +416,10 @@ export class LittleHousesScene extends Phaser.Scene {
   private seasonChip!: Chip;
   private roundChip!: Chip;
   private finderChip!: Chip;
+  private statusChip!: Chip;
   private roundChipText = '';
+  private statusText = '';
+  private statusAccent = -1;
   private prompt!: Chip;
   private promptKey = '';
   private doorGlow!: Phaser.GameObjects.Image;
@@ -408,8 +435,10 @@ export class LittleHousesScene extends Phaser.Scene {
   private finder: PlayerId | null = null;
   private cleared = new Set<number>();
   private score: Scores = heroMap(0);
-  private pendingKnock: PendingKnock | null = null;
-  private lastKnock: { house: HouseSpec; side: ControlSide; isRed: boolean } | null = null;
+  private knocks: KnockState = noKnocks();
+  private knockOrder: ControlSide[] = [];
+  private pickOutcome: PickOutcome | null = null;
+  private openedHouses: number[] = [];
   private lastReason = '';
   private nextShiitakeId = 1;
   private elapsedMs = 0;
@@ -467,11 +496,27 @@ export class LittleHousesScene extends Phaser.Scene {
     for (const house of HOUSES) {
       const baseDepth = DEPTH_BASE + house.y + HOUSE_BODY.bottom;
       const img = this.add.image(house.x, house.y, TEX.house(season, house.variant)).setDepth(baseDepth);
+      const doorOpen = this.add.image(house.x, house.y + 24, TEX.doorOpen).setDepth(baseDepth + 0.1).setVisible(false);
       const overlay = this.add.image(house.x, house.y, TEX.cleared).setDepth(baseDepth + 0.2).setVisible(false);
       const badge = this.makeNumberBadge(house.number, house.x, house.y + 4, baseDepth + 0.4);
       const sign = this.makeChip('EMPTY', { fontSize: 9, accent: 0xff6a5a, textColor: '#fff4d6', height: 24, padX: 9, depth: baseDepth + 0.5 });
       sign.container.setPosition(house.x, house.y - 22).setVisible(false);
-      this.houseById.set(house.number, { spec: house, img, overlay, sign: sign.container, badge: badge.container });
+      // P1/P2 knock markers sit on the door above heroes/nameplates so they stay visible when someone stands there.
+      const badgeP1 = this.makeChip('P1', { fontSize: 8, accent: 0xffd23f, textColor: '#3a1f0c', height: 18, padX: 5, depth: BADGE_DEPTH, inner: 0xffe9a0 });
+      const badgeP2 = this.makeChip('P2', { fontSize: 8, accent: 0x5bb4f0, textColor: '#0d2a44', height: 18, padX: 5, depth: BADGE_DEPTH, inner: 0xbfe4ff });
+      badgeP1.container.setVisible(false);
+      badgeP2.container.setVisible(false);
+      this.houseById.set(house.number, {
+        spec: house,
+        img,
+        doorOpen,
+        overlay,
+        sign: sign.container,
+        badge: badge.container,
+        knockBadge: { left: badgeP1, right: badgeP2 },
+        wobbleMs: 0,
+        wobbleTotalMs: 1,
+      });
     }
     this.doorGlow = this.add
       .image(0, 0, TEX.doorGlow)
@@ -542,6 +587,9 @@ export class LittleHousesScene extends Phaser.Scene {
 
     this.finderChip = this.makeChip('', { fontSize: 10, accent: 0xffd23f, textColor: '#fff6e0', height: 28, padX: 12, depth: CHIP_DEPTH });
     this.finderChip.container.setPosition(VIEW_W / 2, 62).setVisible(false);
+
+    this.statusChip = this.makeChip('', { fontSize: 9, accent: 0x3a2a20, textColor: '#fff4d6', height: 26, padX: 11, depth: CHIP_DEPTH });
+    this.statusChip.container.setPosition(VIEW_W / 2, 62).setVisible(false);
 
     this.prompt = this.makeChip('', { fontSize: 11, accent: 0x1b140d, textColor: '#3a1f0c', height: 28, padX: 11, depth: PROMPT_DEPTH, inner: 0xffe066 });
     this.prompt.container.setVisible(false);
@@ -970,13 +1018,22 @@ export class LittleHousesScene extends Phaser.Scene {
   /** Starts round `round` (1..10): intro beat, both heroes reset in the plaza at full hearts. */
   private startRound(round: number): void {
     this.round = round;
-    this.pendingKnock = null;
-    this.lastKnock = null;
+    this.knocks = noKnocks();
+    this.knockOrder = [];
+    this.pickOutcome = null;
+    this.openedHouses = [];
+    this.statusText = '';
     // A fast-cleared fight can leave its FIGHT! flash banner alive into the next intro: drop stale banners.
     this.clearFlashBanners();
     this.syncIntroRoundLine();
     this.clearShiitakes();
     this.destroyRed();
+    for (const house of this.houseById.values()) {
+      house.wobbleMs = 0;
+      house.img.setPosition(house.spec.x, house.spec.y);
+      house.overlay.setPosition(house.spec.x, house.spec.y);
+      house.doorOpen.setPosition(house.spec.x, house.spec.y + 24).setVisible(false);
+    }
     for (const side of ['left', 'right'] as const) {
       const p = this.players[side];
       const spawn = SPAWNS[side];
@@ -1005,79 +1062,144 @@ export class LittleHousesScene extends Phaser.Scene {
     const house = this.houseById.get(number);
     if (!house) return;
     house.img.setTint(0x8f8f8f);
+    house.doorOpen.setVisible(false);
     house.overlay.setVisible(true);
     house.sign.setVisible(true);
   }
 
+  /** Pick timer hit 0: open pending knock(s) together, or show the no-knock beat when nobody knocked. */
   private handlePickTimeout(): void {
-    const house = pickRandomUncleared(this.cleared);
-    if (!house) {
-      // Every house is already empty (cannot happen in 10 rounds of 19 houses); finish gracefully.
-      this.lastReason = '10 rounds complete';
-      this.enterPhase('ending', ENDING_MS);
+    if (shouldOpenDoors(this.knocks, 0)) {
+      this.openDoors();
       return;
     }
-    const side = autoKnockSide(house.doorX, house.doorY, this.players.left, this.players.right);
     this.sfx.timeUp();
-    this.flashBanner("TIME'S UP!", 'AUTO KNOCK!', SEASON_ACCENT[this.cfg.season], 900);
-    this.resolveKnock(house.number, side);
+    this.clearFlashBanners();
+    this.flashBanner('NO KNOCKS!', "TIME'S UP! NO DOOR OPENED!", SEASON_ACCENT[this.cfg.season], 650);
+    this.enterPhase('noKnock', NO_KNOCK_MS);
+    this.pushHud();
+  }
+
+  /** Wobbles a house's door/graphics for `ms` (knock feedback and the doors-open shake). */
+  private wobbleHouse(number: number, ms: number): void {
+    const house = this.houseById.get(number);
+    if (!house) return;
+    house.wobbleMs = Math.max(house.wobbleMs, ms);
+    house.wobbleTotalMs = Math.max(ms, 1);
   }
 
   /**
-   * Shared resolution path for a real knock, an auto-knock, or the debug hook: marks the house cleared,
-   * locks inputs for the 450 ms knock beat and queues the fight or the red phase.
+   * Records one player's pending knock for this pick round (shared by real keys and the debug hook).
+   * The first knock only locks that player in; the second knock opens both doors immediately.
    */
-  private resolveKnock(houseNumber: number, bySide: ControlSide): boolean {
-    if (this.ended || this.phase !== 'pick') return false;
-    if (!Number.isInteger(houseNumber)) return false;
+  private registerKnock(houseNumber: number, side: ControlSide): boolean {
+    if (this.ended || !Number.isInteger(houseNumber)) return false;
     const house = getHouse(houseNumber);
     if (!house || this.cleared.has(houseNumber)) return false;
-    this.cleared.add(houseNumber);
-    this.markHouseCleared(houseNumber);
-    const isRed = houseNumber === this.redHouseId;
-    this.pendingKnock = knockOutcome(isRed);
-    this.lastKnock = { house, side: bySide, isRed };
-    const knocker = this.players[bySide];
-    knocker.knockMs = KNOCK_LOCK_MS;
-    knocker.facing = house.doorX >= knocker.x ? 1 : -1;
-    knocker.attackDir = knocker.facing;
-    knocker.swingMs = 0;
-    knocker.cooldownMs = 0;
-    knocker.hitIds.clear();
-    if (isRed) {
-      this.redRevealed = true;
-      this.finder = knocker.id;
-    }
-    this.enterPhase('knock', KNOCK_LOCK_MS);
-    this.doorGlow.setVisible(false);
-    this.prompt.container.setVisible(false);
+    if (!canKnock(this.knocks, side, this.phase)) return false;
+    const player = this.players[side];
+    if (!player.alive || player.knockMs > 0) return false;
+    this.knocks[side] = houseNumber;
+    if (!this.knockOrder.includes(side)) this.knockOrder.push(side);
+    player.knockMs = KNOCK_HOP_MS;
+    player.facing = house.doorX >= player.x ? 1 : -1;
+    player.attackDir = player.facing;
+    player.swingMs = 0;
+    player.cooldownMs = 0;
+    player.hitIds.clear();
+    this.wobbleHouse(houseNumber, 320);
     this.sfx.knock();
-    this.fxText(house.doorX, house.doorY - 26, 'KNOCK!', '#ffe066', { size: 11, lifeMs: 700, rise: 22 });
+    this.fxText(house.doorX, house.doorY - 26, `${player.tag} KNOCK!`, side === 'left' ? '#ffe066' : '#bfe6ff', { size: 10, lifeMs: 650, rise: 20 });
     this.fxSprite(TEX.star, house.doorX - 16, house.doorY - 10, 0.7, 1.2, 340, { additive: true });
     this.fxSprite(TEX.star, house.doorX + 16, house.doorY - 14, 0.7, 1.2, 340, { additive: true });
     this.pushHud();
+    if (this.knocks.left !== null && this.knocks.right !== null) this.openDoors();
     return true;
   }
 
-  private startFightPhase(): void {
-    const knock = this.lastKnock;
-    this.pendingKnock = null;
-    if (!knock) {
-      this.startRound(nextRound(this.round) ?? this.round);
-      return;
+  /** Doors-open beat: resolves both pending knocks together (deduped), then queues the fight or red phase. */
+  private openDoors(): void {
+    if (this.ended || this.phase !== 'pick') return;
+    const opened = collectOpenedHouses(this.knocks, this.knockOrder);
+    if (opened.length === 0) return;
+    const finderSide = finderFor(this.knocks, this.redHouseId, this.knockOrder);
+    const finder = finderSide ? this.players[finderSide].id : null;
+    const outcome = resolvePickOutcome(opened, this.redHouseId, finder);
+    this.openedHouses = [...opened];
+    this.pickOutcome = outcome;
+    for (const number of opened) {
+      this.cleared.add(number);
+      this.wobbleHouse(number, DOOR_OPEN_MS);
+      const house = this.houseById.get(number);
+      if (house) house.doorOpen.setVisible(true);
     }
-    const count = randomShiitakeCount();
+    for (const side of ['left', 'right'] as const) {
+      const number = this.knocks[side];
+      if (number === null) continue;
+      const player = this.players[side];
+      const house = getHouse(number);
+      if (!house) continue;
+      player.facing = house.doorX >= player.x ? 1 : -1;
+      player.attackDir = player.facing;
+      player.swingMs = 0;
+    }
+    this.redRevealed = outcome.kind === 'red';
+    this.finder = outcome.kind === 'red' ? outcome.finder : null;
+    this.doorGlow.setVisible(false);
+    this.prompt.container.setVisible(false);
+    this.clearFlashBanners();
+    this.sfx.doorOpen();
+    for (const number of opened) {
+      const house = getHouse(number);
+      if (!house) continue;
+      this.fxText(house.doorX, house.doorY - 28, 'OPEN!', '#ffe066', { size: 10, lifeMs: 620, rise: 20 });
+      this.fxSprite(TEX.star, house.doorX, house.doorY - 8, 0.8, 1.5, 420, { additive: true });
+    }
+    const sub = opened.length > 1 ? `HOUSES ${opened.map((n) => `#${n}`).join(' & ')}!` : `HOUSE #${opened[0]}!`;
+    this.flashBanner('DOORS OPEN!', sub, 0x4fc98a, 650);
+    this.enterPhase('knock', DOOR_OPEN_MS);
+    this.pushHud();
+  }
+
+  /** Ends the doors-open beat: boards every opened house and closes the door-open overlays. */
+  private finishOpenBeat(): void {
+    for (const number of this.openedHouses) this.markHouseCleared(number);
+  }
+
+  /** Spawns one independent 2-4 shiitake wave per opened wrong house. Returns the number spawned. */
+  private spawnShiitakeWave(houses: readonly number[]): number {
+    if (houses.length === 0) return 0;
     const avoid: { x: number; y: number }[] = [];
     for (const side of ['left', 'right'] as const) {
       const p = this.players[side];
       if (p.alive) avoid.push({ x: p.x, y: p.y });
     }
-    const spots = spawnShiitakePositions(knock.house, count, Math.random, avoid);
     const hp = shiitakeHp(this.cfg.difficulty);
-    for (const spot of spots) this.addShiitake(spot.x, spot.y, hp);
+    let total = 0;
+    for (const wave of rollShiitakeCounts(houses)) {
+      const house = getHouse(wave.houseId);
+      if (!house) continue;
+      const spots = spawnShiitakePositions(house, wave.count, Math.random, avoid);
+      for (const spot of spots) {
+        this.addShiitake(spot.x, spot.y, hp);
+        total += 1;
+      }
+    }
+    if (total > 0) this.sfx.spawn();
+    return total;
+  }
+
+  private startFightPhase(): void {
+    const outcome = this.pickOutcome;
+    if (!outcome || outcome.kind !== 'fight') {
+      this.startRound(nextRound(this.round) ?? this.round);
+      return;
+    }
+    this.finishOpenBeat();
+    const spawned = this.spawnShiitakeWave(outcome.houses);
     this.enterPhase('fight', FIGHT_MS);
-    this.sfx.spawn();
-    this.flashBanner('FIGHT!', `${spots.length} SHIITAKE! SWAT THEM!`, 0xff7a3a, 800);
+    this.clearFlashBanners();
+    this.flashBanner('FIGHT!', `${spawned} SHIITAKE! SWAT THEM!`, 0xff7a3a, 800);
     this.pushHud();
   }
 
@@ -1088,13 +1210,15 @@ export class LittleHousesScene extends Phaser.Scene {
         if (s.state === 'active') this.killShiitake(s, null, 'timeout');
       }
       this.sfx.timeUp();
+      this.clearFlashBanners();
       this.flashBanner("TIME'S UP!", 'THEY BURROWED AWAY!', 0xff9a4a, 800);
     }
     this.enterPhase('fightEnd', FIGHT_END_MS);
     this.pushHud();
   }
 
-  private afterFightBeat(): void {
+  /** Ends a fightEnd or noKnock beat: next round, or the 10-round finish. */
+  private advanceAfterBeat(): void {
     const next = nextRound(this.round);
     if (next === null) {
       this.lastReason = '10 rounds complete';
@@ -1106,21 +1230,39 @@ export class LittleHousesScene extends Phaser.Scene {
   }
 
   private startRedPhase(): void {
-    const knock = this.lastKnock;
-    this.pendingKnock = null;
-    if (!knock) return;
-    const spot = redSpawnPoint(knock.house);
+    const outcome = this.pickOutcome;
+    if (!outcome || outcome.kind !== 'red') {
+      this.startFightPhase();
+      return;
+    }
+    const redHouse = getHouse(outcome.redHouseId);
+    if (!redHouse) {
+      this.startRound(nextRound(this.round) ?? this.round);
+      return;
+    }
+    this.finishOpenBeat();
+    const spawned = this.spawnShiitakeWave(outcome.wrongHouses);
+    const spot = redSpawnPoint(redHouse);
     this.spawnRed(spot.x, spot.y, RED_HP);
     this.enterPhase('red', RED_MS);
-    this.sfx.doorOpen();
     this.sfx.fanfare();
     const name = this.finder ? PLAYERS[this.finder].name.toUpperCase() : '';
-    this.flashBanner('RED MUSHROOM!', `FOUND BY ${name}! DON'T SQUISH IT!`, 0xffd23f, 1150);
+    this.clearFlashBanners();
+    const sub = spawned > 0 ? `FOUND BY ${name}! + ${spawned} SHIITAKE!` : `FOUND BY ${name}! DON'T SQUISH IT!`;
+    this.flashBanner('RED MUSHROOM!', sub, 0xffd23f, 1150);
     this.pushHud();
+  }
+
+  /** Remaining shiitake vanish at match end (0 points, no burrow banner). */
+  private vanishShiitakes(): void {
+    for (const s of [...this.shiitakes]) {
+      if (s.state === 'active') this.killShiitake(s, null, 'timeout');
+    }
   }
 
   private onRedSurvived(): void {
     const finder = this.finder;
+    this.vanishShiitakes();
     if (!finder) {
       this.lastReason = '10 rounds complete';
       this.enterPhase('ending', ENDING_MS);
@@ -1148,6 +1290,7 @@ export class LittleHousesScene extends Phaser.Scene {
     this.red.celebrate = false;
     this.score = applyRedWipe(this.score, killer);
     this.lastReason = redSquishedReason(name);
+    this.vanishShiitakes();
     this.enterPhase('redWipe', ENDING_MS);
     this.sfx.sad();
     this.flashBanner('POINTS WIPED!', `OH NO! ${name.toUpperCase()} SQUISHED IT!`, 0xff5a5a, 1250);
@@ -1189,9 +1332,13 @@ export class LittleHousesScene extends Phaser.Scene {
       }
       case 'knock': {
         if (this.phaseTimeLeftMs <= 0) {
-          if (this.pendingKnock === 'red') this.startRedPhase();
+          if (this.pickOutcome?.kind === 'red') this.startRedPhase();
           else this.startFightPhase();
         }
+        break;
+      }
+      case 'noKnock': {
+        if (this.phaseTimeLeftMs <= 0) this.advanceAfterBeat();
         break;
       }
       case 'fight': {
@@ -1200,7 +1347,7 @@ export class LittleHousesScene extends Phaser.Scene {
         break;
       }
       case 'fightEnd': {
-        if (this.phaseTimeLeftMs <= 0) this.afterFightBeat();
+        if (this.phaseTimeLeftMs <= 0) this.advanceAfterBeat();
         break;
       }
       case 'red': {
@@ -1263,11 +1410,12 @@ export class LittleHousesScene extends Phaser.Scene {
       if (!input.action) continue;
 
       if (phase === 'pick') {
-        if (p.knockMs > 0) continue;
+        // A locked-in hero (already knocked) ignores further action presses; only a cleared house puffs.
+        if (p.knockMs > 0 || this.knocks[side] !== null) continue;
         const outcome = resolveAction('pick', p.x, p.y, this.cleared, KNOCK_RADIUS);
         if (outcome.kind === 'knock') {
-          // First knock wins; phase flips to 'knock' so the other player's action this frame is ignored.
-          this.resolveKnock(outcome.houseNumber, side);
+          // Both knocks can register in the same frame (left then right): the second opens the doors.
+          this.registerKnock(outcome.houseNumber, side);
           if (this.phase !== 'pick') break;
         } else if (outcome.kind === 'puff') {
           if (p.cooldownMs <= 0) {
@@ -1336,14 +1484,15 @@ export class LittleHousesScene extends Phaser.Scene {
 
     if (!canHit) return;
 
-    if (this.phase === 'fight') {
+    if (this.phase === 'fight' || this.phase === 'red') {
       for (const s of [...this.shiitakes]) {
         if (s.state !== 'active' || p.hitIds.has(s.id)) continue;
         if (!targetInSwatRange(p.id, p.x, p.y, s.x, s.y)) continue;
         p.hitIds.add(s.id);
         this.damageShiitakeInternal(s, spec.damage, p.id, p.x, p.y);
       }
-    } else if (this.phase === 'red' && this.red && this.red.alive && !p.redHit) {
+    }
+    if (this.phase === 'red' && this.red && this.red.alive && !p.redHit) {
       if (targetInSwatRange(p.id, p.x, p.y, this.red.x, this.red.y)) {
         p.redHit = true;
         this.damageRedInternal(spec.damage, p.id, p.x, p.y);
@@ -1550,7 +1699,8 @@ export class LittleHousesScene extends Phaser.Scene {
       }
       s.kx = 0;
       s.ky = 0;
-      if (s.attackRecoverMs > 0 || living.length === 0 || (this.phase !== 'fight' && this.phase !== 'fightEnd')) continue;
+      const chasing = this.phase === 'fight' || this.phase === 'fightEnd' || this.phase === 'red';
+      if (s.attackRecoverMs > 0 || living.length === 0 || !chasing) continue;
       let target = living[0]!;
       let best = Infinity;
       for (const p of living) {
@@ -1598,7 +1748,7 @@ export class LittleHousesScene extends Phaser.Scene {
   }
 
   private updateContacts(dt: number): void {
-    if (this.phase !== 'fight') {
+    if (this.phase !== 'fight' && this.phase !== 'red') {
       for (const s of this.shiitakes) s.contact = heroMap(0);
       return;
     }
@@ -1768,8 +1918,8 @@ export class LittleHousesScene extends Phaser.Scene {
     this.updatePlayerVisuals();
     this.updateShiitakeVisuals();
     this.updateRedVisuals();
-    this.updatePrompt();
     this.updateChips();
+    this.updatePrompt();
   }
 
   private updatePlayerVisuals(): void {
@@ -1793,7 +1943,7 @@ export class LittleHousesScene extends Phaser.Scene {
       let hopY = 0;
       let knockSwing = 0;
       if (p.knockMs > 0) {
-        const kt = 1 - p.knockMs / KNOCK_LOCK_MS;
+        const kt = 1 - p.knockMs / KNOCK_HOP_MS;
         const pulse = Math.abs(Math.sin(kt * Math.PI * 3));
         hopX = p.facing * pulse * 6;
         hopY = pulse * 5;
@@ -1935,6 +2085,25 @@ export class LittleHousesScene extends Phaser.Scene {
     r.hpGfx.setPosition(r.x, r.y - 86);
   }
 
+  /** True when a 28 px prompt chip centred at (x, y) would overlap a visible top HUD chip. */
+  private promptHitsTopChips(x: number, y: number, promptW: number): boolean {
+    const hit = (cx: number, cy: number, w: number, h: number): boolean =>
+      Math.abs(x - cx) < (promptW + w) / 2 && Math.abs(y - cy) < (28 + h) / 2;
+    const seasonW = Math.max(26, Math.ceil(this.seasonChip.text.width) + 22);
+    if (hit(20 + seasonW / 2, 28, seasonW, 26)) return true;
+    const roundW = Math.max(30, Math.ceil(this.roundChip.text.width) + 28);
+    if (hit(VIEW_W / 2, 28, roundW, 30)) return true;
+    if (this.statusChip.container.visible) {
+      const statusW = Math.max(26, Math.ceil(this.statusChip.text.width) + 22);
+      if (hit(VIEW_W / 2, 62, statusW, 26)) return true;
+    }
+    if (this.finderChip.container.visible) {
+      const finderW = Math.max(28, Math.ceil(this.finderChip.text.width) + 24);
+      if (hit(VIEW_W / 2, 62, finderW, 28)) return true;
+    }
+    return false;
+  }
+
   private updatePrompt(): void {
     if (this.phase !== 'pick' || this.ended) {
       if (this.doorGlow.visible) this.doorGlow.setVisible(false);
@@ -1946,7 +2115,8 @@ export class LittleHousesScene extends Phaser.Scene {
     let bestDist = Infinity;
     for (const side of ['left', 'right'] as const) {
       const p = this.players[side];
-      if (!p.alive || p.knockMs > 0) continue;
+      // Locked-in heroes (already knocked this round) never get a knock prompt again.
+      if (!p.alive || p.knockMs > 0 || this.knocks[side] !== null) continue;
       const house = nearestKnockableHouse(p.x, p.y, this.cleared, KNOCK_RADIUS);
       if (!house) continue;
       const dist = Math.hypot(p.x - house.doorX, p.y - house.doorY);
@@ -1975,10 +2145,47 @@ export class LittleHousesScene extends Phaser.Scene {
       .setDepth(glowDepth)
       .setAlpha(0.55 + pulse * 0.35)
       .setScale(0.95 + pulse * 0.12);
+    const promptW = Math.max(28, Math.ceil(this.prompt.text.width) + 22);
+    const aboveY = bestHouse.y - 68 - pulse * 4;
+    // A top-row prompt above the roof would sit under the round/status chips (house 3 fully hidden), so drop it below the door.
+    const promptY = this.promptHitsTopChips(bestHouse.doorX, aboveY, promptW) ? bestHouse.doorY + 28 : aboveY;
     this.prompt.container
       .setVisible(true)
-      .setPosition(bestHouse.doorX, bestHouse.y - 68 - pulse * 4)
+      .setPosition(bestHouse.doorX, promptY)
       .setScale(0.96 + pulse * 0.06);
+  }
+
+  /** Door-knock wobble: quick horizontal shake around the lot centre, resting exactly at spec.x. */
+  private updateHouses(dt: number): void {
+    for (const house of this.houseById.values()) {
+      if (house.wobbleMs <= 0) continue;
+      house.wobbleMs = Math.max(0, house.wobbleMs - dt);
+      const k = house.wobbleMs / house.wobbleTotalMs;
+      const off = house.wobbleMs > 0 ? Math.sin((1 - k) * Math.PI * 5) * 3.5 * k : 0;
+      house.img.x = house.spec.x + off;
+      house.overlay.x = house.spec.x + off;
+      house.doorOpen.x = house.spec.x + off;
+    }
+  }
+
+  /** P1/P2 knock badges on each door, driven by the pending knocks (both badges when both picked it). */
+  private updateKnockMarkers(): void {
+    for (const house of this.houseById.values()) {
+      const number = house.spec.number;
+      const byLeft = this.knocks.left === number;
+      const byRight = this.knocks.right === number;
+      const badgeY = house.spec.y + 24;
+      const b1 = house.knockBadge.left.container;
+      const b2 = house.knockBadge.right.container;
+      b1.setVisible(byLeft);
+      b2.setVisible(byRight);
+      if (byLeft && byRight) {
+        b1.setPosition(house.spec.x - 13, badgeY);
+        b2.setPosition(house.spec.x + 13, badgeY);
+      } else if (byLeft || byRight) {
+        (byLeft ? b1 : b2).setPosition(house.spec.x, badgeY);
+      }
+    }
   }
 
   private updateChips(): void {
@@ -1986,6 +2193,22 @@ export class LittleHousesScene extends Phaser.Scene {
     if (roundText !== this.roundChipText) {
       this.roundChipText = roundText;
       this.roundChip.setText(roundText);
+    }
+    // Pick status pill: who has knocked / who we are waiting for; hidden outside the pick phase.
+    if (this.phase === 'pick' && !this.ended) {
+      const text = pickStatusText(this.knocks);
+      let accent = 0x4a341b;
+      if (this.knocks.left !== null && this.knocks.right !== null) accent = 0x4fc98a;
+      else if (this.knocks.left !== null) accent = 0xffd23f;
+      else if (this.knocks.right !== null) accent = 0x5bb4f0;
+      if (text !== this.statusText || accent !== this.statusAccent) {
+        this.statusText = text;
+        this.statusAccent = accent;
+        this.statusChip.setText(text, accent);
+      }
+      this.statusChip.container.setVisible(true);
+    } else if (this.statusChip.container.visible) {
+      this.statusChip.container.setVisible(false);
     }
     if (this.finder && this.redRevealed) {
       const heroColor = Phaser.Display.Color.HexStringToColor(PLAYERS[this.finder].color).color;
@@ -2028,6 +2251,8 @@ export class LittleHousesScene extends Phaser.Scene {
     this.updateRed(dt);
     // Fight ends as soon as the last active shiitake is gone (death poofs keep animating into the beat).
     if (this.phase === 'fight' && !this.shiitakes.some((s) => s.state === 'active')) this.endFight('cleared');
+    this.updateHouses(dt);
+    this.updateKnockMarkers();
     this.updateVisuals();
     this.pushHud();
   }
@@ -2036,6 +2261,17 @@ export class LittleHousesScene extends Phaser.Scene {
 
   debugSnapshot(): LittleHousesSnapshot {
     const hp = this.hpMap();
+    const knocks = {} as Record<PlayerId, number | null>;
+    const lockedIn = {} as Record<PlayerId, boolean>;
+    for (const id of PLAYER_IDS) {
+      knocks[id] = null;
+      lockedIn[id] = false;
+    }
+    for (const side of ['left', 'right'] as const) {
+      const p = this.players[side];
+      knocks[p.id] = this.knocks[side];
+      lockedIn[p.id] = this.knocks[side] !== null;
+    }
     return {
       phase: this.phase,
       round: this.round,
@@ -2097,9 +2333,15 @@ export class LittleHousesScene extends Phaser.Scene {
       redMushroom: this.red ? { x: this.red.x, y: this.red.y, hp: this.red.hp, maxHp: this.red.maxHp, alive: this.red.alive } : null,
       lastReason: this.lastReason,
       input: { held: [...this.held], left: sideInput(this.held, 'left'), right: sideInput(this.held, 'right') },
+      knocks,
+      lockedIn,
+      knockOrder: [...this.knockOrder],
+      openedHouses: [...this.openedHouses],
+      pickOutcome: this.pickOutcome?.kind ?? 'none',
     };
   }
 
+  /** Records a pending knock through the same path as real keys (position-independent; second knock opens doors). */
   debugKnockHouse(houseId: number, byHero?: PlayerId): boolean {
     if (this.ended || this.phase !== 'pick') return false;
     let side: ControlSide | null = null;
@@ -2107,7 +2349,7 @@ export class LittleHousesScene extends Phaser.Scene {
     else if (byHero === this.cfg.rightHero) side = 'right';
     if (byHero !== undefined && byHero !== this.cfg.leftHero && byHero !== this.cfg.rightHero) return false;
     if (!side) return false;
-    return this.resolveKnock(houseId, side);
+    return this.registerKnock(houseId, side);
   }
 
   debugPlacePlayer(hero: PlayerId, x: number, y: number): boolean {
