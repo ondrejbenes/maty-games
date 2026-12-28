@@ -1,6 +1,9 @@
 # Block Bros. Minigames
 
-A local two-player browser minigame engine for playing together on one keyboard. The first game is **Block Bros. Brawl**: pick any two of four heroes — Mario, Luigi, Peach and Daisy — and team up against blocky turtles, shiitake mushrooms, flying **Boo Phantoms** and the rare **Bob-omb**, across four seasons and five random arenas. Don't stand still too long or you'll get **sleepy**!
+A local two-player browser minigame collection for playing together on one keyboard. Pick any two of four heroes — Mario, Luigi, Peach and Daisy — and choose a game in the lobby:
+
+- **Block Bros. Brawl** (default): a side-view arena brawler vs turtles, shiitake mushrooms, flying **Boo Phantoms** and the rare **Bob-omb**, across four seasons and five random arenas. Don't stand still too long or you'll get **sleepy**!
+- **Little Houses**: a near-top-down blocky town of 19 numbered houses. Knock on doors, swat shiitake, and find the hidden red mushroom — keep it safe for a huge bonus, but never squish it!
 
 ## Quick start
 
@@ -22,39 +25,43 @@ npm run preview
 
 `build` type-checks and writes `dist/`; `preview` serves it at <http://localhost:4173>.
 
-## How to play
+## Lobby and setup
 
-1. In the lobby, pick a game, a round length (1, 2 or 5 minutes), a difficulty, a season (**RANDOM**, Spring, Summer, Autumn or Winter), a hero for **P1 · LEFT KEYS** and a hero for **P2 · RIGHT KEYS**. Any two different heroes work; picking one already used by the other side auto-swaps that side to your previous hero.
-2. Hit **Start Game**. Defaults are 2 minutes, Normal, Random season, Mario on the left keys and Luigi on the right keys.
-3. Fight until the clock runs out. Higher score wins; equal scores are a draw — only the two active heroes can win. Only the killing blow scores: turtle 30, shiitake 20, Boo 40, and a Bob-omb defused before its fuse ends 50 (an exploding Bob-omb and anything it blows up score nobody).
-4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and every round gets a fresh arena layout) or **Change Settings** (back to the lobby).
+1. Pick a game, a difficulty and a season (**RANDOM**, Spring, Summer, Autumn or Winter). For Block Bros. Brawl also pick a round length (1, 2 or 5 minutes); Little Houses has its own fixed 10-round structure, so ROUND LENGTH is hidden there.
+2. Pick a hero for **P1 · LEFT KEYS** and a hero for **P2 · RIGHT KEYS**. Any two different heroes work; picking one already used by the other side auto-swaps that side to your previous hero. Defaults: Mario left, Luigi right.
+3. Hit **Start Game**. Defaults are Normal difficulty, Random season, 2 minutes (Brawl).
+4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and Brawl rolls a fresh arena) or **Change Settings** (back to the lobby). Higher score wins; equal scores are a draw — only the two active heroes can win.
 
-### Characters and weapons
+Weapons, hearts, scores, HUD panels and nameplates stay with the hero; keys and start/respawn points follow the keyboard side (left-side hero spawns on the left). The HUD and results show only the two active heroes in side order (`P1` left, `P2` right). `P` or `Esc` pauses both games; pausing also offers **End Round** (back to lobby), and losing window focus pauses automatically. The HUD has Quit. The page asks for confirmation before closing or reloading mid-round; `Ctrl` shortcuts such as `Ctrl+P` behave normally.
+
+## Block Bros. Brawl
+
+Fight until the clock runs out in one of five random one-way-platform arenas (**Twin Towers**, **Stairway**, **Floating Isles**, **Bridge Ledge**, **Sky Garden**), all reachable from the ground by a chain of normal jumps. Every round also picks a cosmetic season: **Spring** (blossom showers), **Summer** (sunny sparkles), **Autumn** (falling leaves) or **Winter** (snowfall). An intro banner and stage chip show the season and arena.
+
+### Heroes and weapons
 
 | Hero | Weapon | Type | Cooldown | Damage | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Mario | Sword | Melee | 300 ms | 1 | 110 px reach, quick and reliable |
 | Luigi | Power Glove | Melee | 600 ms | 2 | 95 px reach, heavy knockback |
-| Peach | Heart Wand | Ranged | 420 ms | 1 | Fires a straight pink heart at 620 px/s for ~682 px (32×30 hitbox); lower damage per second than melee, paid back by range |
+| Peach | Heart Wand | Ranged | 420 ms | 1 | Straight pink heart at 620 px/s for ~682 px (32×30 hitbox); lower damage per second than melee, paid back by range |
 | Daisy | Flower Hammer | Heavy melee | 650 ms | 2 | 108 px reach, strongest knockback and stagger |
 
-- Attacks hit only enemies in front of the hero (Peach's heart flies straight ahead, hits the first enemy it touches and disappears; it never hurts your partner). Hold attack to repeat on cooldown.
-- Knockback pushes enemies away, so walk forward while swinging to keep them in reach — or hang back as Peach and pelt them from range.
-- Every living hero always visibly holds their weapon — idle, walking, jumping, sleepy or attacking — and a small hero-coloured ground chevron near their feet points the way they face. Attacks swing, thrust or cast with that held weapon itself; arcs, shockwaves and Peach's flying heart are extra effects.
-- Mario and Luigi are the two photo-cutout heroes (Mario's cutout is mirrored so he faces right like everyone else; Luigi's photographed glove is removed and his blue power glove is drawn in-game); Peach and Daisy are procedural Minecraft-style voxel sprites. All four have their own held weapon, attack effects and nameplates.
+- Attacks hit only enemies in front of the hero (Peach's heart flies straight ahead, hits the first enemy it touches and disappears; no friendly fire). Hold attack to repeat on cooldown. Knockback pushes enemies away, so walk forward while swinging — or hang back as Peach.
+- Every living hero always visibly holds their weapon (idle, walking, jumping, sleepy or attacking) and a hero-coloured ground chevron near their feet shows facing. Attacks animate the held weapon itself; arcs, shockwaves and Peach's flying heart are extra effects.
+- Mario and Luigi are photo-cutout sprites (Mario's cutout is mirrored to face right; Luigi's photographed glove is removed and his blue power glove is drawn in-game). Peach and Daisy are procedural Minecraft-style voxel sprites. All four face right canonically and flip when moving left.
 
 ### Sleepy rule
 
-Standing still and holding attack must not farm enemies forever, so idle heroes doze off:
+Standing still and holding attack must not farm enemies forever:
 
 - The idle timer waits out the ~1.5 second intro banner first (intro grace), then after **2.5 seconds** without real movement or jump input a living hero becomes **sleepy** (`Zzz` bubble, cool tint) — about 4 seconds after the round starts if you never touch a key.
-- **Real movement** means holding exactly one direction (or jump). Holding **both** directions at once (`A`+`D` or `←`+`→`) cancels out and does not count as moving; holding both plus jump does count (jumping). Attacking **never** resets the idle timer, so camping with attack held does nothing.
-- While sleepy, melee swings fizzle and Peach fires no new hearts (in-flight swings and hearts finish normally). Holding attack while sleepy only shows a grey puff and a "MOVE TO WAKE!" hint every 900 ms.
-- Any real movement or jump wakes you instantly — waking does not reset your attack cooldown, which is normally already ready after 2.5 s, so you can move or jump while attacking. Sleepy heroes can still move, jump, take contact damage and respawn; pausing freezes the timer, and respawning resets it.
+- **Real movement** means holding exactly one direction (or jump). Holding **both** directions at once (`A`+`D` or `←`+`→`) cancels out and does not count; holding both plus jump does count (jumping). Attacking **never** resets the timer.
+- While sleepy, melee swings fizzle and Peach fires no new hearts (in-flight ones finish). Holding attack only shows a grey puff and a "MOVE TO WAKE!" hint every 900 ms. Any real move/jump wakes you instantly (cooldown is normally already ready); pausing freezes the timer, and respawning resets it.
 
 ### Enemies and difficulty
 
-Difficulty changes enemy HP only — contact damage and points stay the same on every difficulty:
+Difficulty changes enemy HP only — contact damage and points stay the same:
 
 | Enemy | Easy HP | Normal HP | Hard HP | Contact damage | Points |
 | --- | --- | --- | --- | --- | --- |
@@ -63,20 +70,11 @@ Difficulty changes enemy HP only — contact damage and points stay the same on 
 | Boo Phantom | 2 | 4 | 6 | 1 heart | 40 |
 | Bob-omb (rare) | 2 | 3 | 4 | 0 (touch does nothing) | 50 defused only |
 
-- The turtle is the tankiest but hits softly; the shiitake hurts more. Boo is a flying ghost that drifts through platforms toward a player, at most 2 at a time. Hit a Boo without finishing it and it covers its face and backs off shyly for about a second before chasing again.
-- **Bob-omb:** a rare wind-up bomb (at most 1 alive, never in the opening pair, only eligible after 7 s of round time and 12 s after the previous one left, 12% chance per spawn attempt when a spawn slot is free). It waddles slowly toward the nearest hero with a lit **5-second fuse**. Smack it to 0 HP before the fuse ends to **defuse it for +50 points** with no explosion. If the fuse reaches 0 it explodes in a **170 px** circle: **2 hearts** to every vulnerable hero inside (i-frames/spawn invulnerability skip; sleeping heroes are still hit) plus knockback, and **4 HP** to every other active enemy inside — kills from the blast and the explosion itself score **0 points**. A blinking red danger ring at the true blast radius and a `!` bubble warn you during the last 1.5 s — back away!
-- Each player has 5 hearts. Lose them all and you are briefly knocked out, then respawn at your keyboard side's spawn point with full hearts; points already earned are kept.
-- Touching turtles, shiitake or Boo warns you first with a `!` bubble and a filling bar; step away before it fills or you lose hearts. Bob-ombs never do contact damage — only their blast hurts.
+- Only the killing blow scores. Turtle is the tankiest but hits softly; shiitake hurts more. Boo is a flying ghost that drifts through platforms, at most 2 at a time; hit one without finishing it and it covers its face and backs off shyly for about a second.
+- **Bob-omb:** rare wind-up bomb (at most 1 alive, never in the opening pair, only eligible after 7 s of round time and 12 s after the previous one left, 12% chance per spawn attempt when a spawn slot is free). It waddles toward the nearest hero with a lit **5-second fuse**. Smack it to 0 HP first to **defuse it for +50** with no explosion. At fuse 0 it explodes in a **170 px** circle: **2 hearts** to every vulnerable hero inside (i-frames/spawn invulnerability skip; sleeping heroes are still hit) plus knockback, and **4 HP** to every other active enemy inside — the explosion and blast kills score **0 points**. A blinking danger ring at the true blast radius warns you during the last 1.5 s.
+- Each player has 5 hearts. Lose them all and you are briefly knocked out, then respawn at your keyboard side's spawn point with full hearts; points are kept. Touching turtles, shiitake or Boo warns you with a `!` bubble and filling bar before hurting you; Bob-ombs never do contact damage.
 
-### Seasons and arenas
-
-- Seasons are cosmetic: **Spring** (blossom showers), **Summer** (sunny sparkles), **Autumn** (falling leaves) and **Winter** (snowfall) change the backdrop, platforms and weather particles, never the rules. With **Random**, the season is rolled fresh every round.
-- Every round also picks one of five handcrafted arenas at random, independent of the season: **Twin Towers**, **Stairway**, **Floating Isles**, **Bridge Ledge** and **Sky Garden**. All platforms are one-way and every platform can be reached from the ground by a chain of normal jumps (some ledges need more than one hop).
-- A short intro banner and a small top-centre chip show the round's season and arena.
-
-### Controls
-
-Both players share one keyboard, split into fixed left and right sides. Each side's keys drive the hero chosen for that side; weapons, hearts, scores, HUD panels and nameplates stay with the hero, while keys and start/respawn points follow the keyboard side (the left-side hero starts and respawns on the left).
+### Controls (Brawl)
 
 | Side | Keys | Action |
 | --- | --- | --- |
@@ -86,36 +84,66 @@ Both players share one keyboard, split into fixed left and right sides. Each sid
 | Right side (P2) | `←` / `→` | Move |
 | Right side (P2) | `↑` | Jump |
 | Right side (P2) | `Num 0` (numpad `0`) | Attack (the right hero's weapon) |
-| Both | `P` or `Esc` | Pause / resume |
 
-- P2's attack is the numeric keypad's `0` key (`Num 0`). It is read as a physical key, so it works with NumLock on or off; a full-size keyboard with a numpad is needed for P2 to attack. `Ctrl` and `/` are not gameplay keys.
-- The HUD and results screen show only the two active heroes, in side order (`P1` left, `P2` right), with hero names and colours. Hearts show current health; the timer turns red in the final 10 seconds.
-- Pause also opens **End Round** (back to lobby) and the HUD has Quit; losing window focus pauses the round automatically.
-- The game asks for confirmation before closing or reloading the page while a round is in progress (a general leave-page guard). `Ctrl` shortcuts such as `Ctrl+P` behave normally — only plain `P` or `Esc` (or the HUD **PAUSE** button) pause and resume.
+## Little Houses
 
-### Art and audio
+A cozy blocky town of **19 numbered houses** plus a central plaza, shown from a near-top-down 3/4 view on one screen. One random house hides the **red mushroom**; every other house is packed with shiitake!
 
-- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Both cutouts face right canonically and flip when moving left. Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times (Mario sword, Luigi blue power glove, Peach heart wand, Daisy flower hammer) with a hero-coloured facing chevron near their feet.
-- Enemies (including Boo and the Bob-omb with its spinning wind-up key, fuse spark and blast ring), arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
-- Sound effects are synthesized in the browser (Web Audio) — including wand twinkle, hammer thud, sleepy fizzle, and the Bob-omb's ignite hiss, accelerating fuse beeps and explosion; there are no audio files. If audio is unavailable, the game still runs silently.
+### How to play
+
+- **Rounds:** a match is up to **10 rounds**. Each round starts with a **10-second pick phase**: run to a house door (a prompt appears when you are close) and press your action key to knock. Only the first knock counts. If the pick timer hits 0, a random uncleared house is auto-knocked and credited to the closer hero (ties go to P1).
+- **Wrong house:** 2 to 4 shiitake pop out and you have **15 seconds** to swat them all. Shiitake chase the nearest hero, telegraph contact with a `!` bubble for 650 ms, then deal 1 heart; getting hit grants 1300 ms of invulnerability and knockback. At 0 hearts a hero is briefly knocked out and respawns in the plaza with 5 hearts (score kept). Each shiitake you finish pays **+20** to the swatter; leftovers burrow away at the buzzer for 0 points. Cleared houses are marked **EMPTY** and cannot be knocked again.
+- **Hero swats:** hold the action key to repeat on cooldown. A swat hits every target in a circle around the hero, independent of facing:
+
+| Hero | Swat | Damage | Cooldown | Reach |
+| --- | --- | --- | --- | --- |
+| Mario | Sword | 1 | 300 ms | 74 px |
+| Luigi | Power Glove | 2 | 600 ms | 64 px |
+| Peach | Heart Wand pulse | 1 | 420 ms | 88 px |
+| Daisy | Flower Hammer | 2 | 650 ms | 80 px |
+
+- **Red mushroom:** the red house starts a **10-second red phase** where the red mushroom (3 HP) wanders harmlessly. If it is still alive when the timer ends, the hero who found it gets **+300** (worth 15 shiitake) and the match ends immediately with "Red mushroom found by ...". If anyone swats it to 0 HP, that hero's **entire score is wiped to 0** and the match ends immediately with "Red mushroom squished by ..." (the other hero's score is untouched; no bonus). If the red house is never knocked, the match ends after round 10 as usual.
+- **Seasons:** every match plays in Spring, Summer, Autumn or Winter (Random re-rolls each Play Again). Palettes, house dressing and weather particles change; rules never do.
+- A round never ends on a knockout, and all 10 rounds can be completed with "10 rounds complete" if the red mushroom is never found. Difficulty sets shiitake HP: Easy 2, Normal 3, Hard 4.
+
+### Controls (Little Houses)
+
+Little Houses has no jump — movement is 4-directional.
+
+| Side | Keys | Action |
+| --- | --- | --- |
+| Left side (P1) | `W` `A` `S` `D` | Move |
+| Left side (P1) | `F` | Knock / Swat |
+| Right side (P2) | `←` `↑` `↓` `→` | Move |
+| Right side (P2) | `Num 0` (numpad `0`) | Knock / Swat |
+
+P1's attack is on `F` and P2's is on the numeric keypad's `0` (`Num 0`, works with NumLock on or off; a full-size keyboard with a numpad is needed for P2). `Ctrl` and `/` are not gameplay keys.
+
+## Art and audio
+
+- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times with a hero-coloured facing chevron near their feet.
+- Enemies (including Boo, the Bob-omb, shiitake and the red mushroom), the town, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
+- Sound effects are synthesized in the browser (Web Audio) for both games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks, doors, fanfares and wipes; there are no audio files. If audio is unavailable, the games still run silently.
 
 ## What is in the repo
 
-The engine shell owns the lobby, match settings, HUD, pause handling and results screen. A minigame plugs into the registry and only draws and runs what happens inside its 16:9 stage.
+The engine shell owns the lobby, match settings, HUD, pause handling and results screen. Each minigame plugs into the registry and only draws and runs what happens inside its 16:9 stage.
 
 | Path | What it is |
 | --- | --- |
 | `index.html`, `src/main.ts` | Page entry point; boots the engine |
-| `src/engine/` | Shell, shared types, config presets and roster/side helpers, results, registry, pure tests |
+| `src/engine/` | Shell, shared types, presets/roster/side helpers, per-game controls/kicker helpers, results, registry, pure tests |
 | `src/ui/style.css` | Blocky lobby, HUD, pause and results styling |
-| `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, procedural art (`art.ts`, `hero-art.ts`), synthesized SFX, unit tests |
+| `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, art (`art.ts`, `hero-art.ts`), SFX, unit tests |
+| `src/games/little-houses/` | Little Houses: town/swat/round rules, Phaser scene, procedural art, SFX, unit tests |
 | `public/sprites/` | Ready-to-use player sprites and their README |
 | `assets/` | Source photos and sprite-processing scripts |
 | `docs/ENGINE_CONTRACT.md` | Contract between engine shell and minigames |
 | `docs/PLATFORMER.md` | Gameplay internals for Block Bros. Brawl |
+| `docs/LITTLE_HOUSES.md` | Spec and implementation notes for Little Houses |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 116 tests (22 config + 6 registry + 88 platformer rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 168 tests (31 config + 9 registry + 88 Brawl rules + 40 Little Houses rules).
 
 ## Scripts
 
@@ -131,10 +159,10 @@ Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM o
 
 The engine contract in `docs/ENGINE_CONTRACT.md` is the full reference. In short:
 
-1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, `create`).
-2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and list order is lobby order.
-3. Fill in `controls` as action labels for all four heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`); the lobby pairs the two active heroes with the fixed left/right keys (`SIDE_KEYS`) and renders two side cards for the chosen roster. No engine changes needed.
-4. In `create(ctx)`, build only inside `ctx.mount`, return idempotent `pause()`, `resume()` and `destroy()`, push state with `ctx.updateHud(...)`, and end the round with `ctx.finish(...)`. The shell handles the results screen, Play Again and teardown. Keep `index.ts` importable in Node (load Phaser inside `create()`).
+1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, optional `usesRoundLength`/`sideKeys`, `create`).
+2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and registration order is lobby order and the default game (currently `platformer`, then `little-houses`).
+3. Fill in `controls` as action labels for all four heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`); set a label to `''` to hide that row (e.g. no jump). Optional `sideKeys` overrides the lobby key labels per side, and `usesRoundLength: false` hides ROUND LENGTH and omits the duration from results. The game itself still owns its keyboard handling. No engine changes needed.
+4. In `create(ctx)`, build only inside `ctx.mount`, return idempotent `pause()`, `resume()` and `destroy()`, push state with `ctx.updateHud(...)`, and end the match with `ctx.finish(...)`. The shell handles the results screen, Play Again and teardown. Keep `index.ts` importable in Node (load Phaser inside `create()`).
 
 ## Sprites (optional)
 
@@ -153,12 +181,11 @@ python3 assets/processed/verify_sprites.py
 ## Known limitations
 
 - Local pass-and-play on one keyboard only; there is no online play, accounts, saved scores or gamepad support.
-- A full-size desktop keyboard with a numeric keypad is required for P2's attack (`Num 0` / `Numpad0`); mobile touchscreens are not playable.
-- Peach's Heart Wand deliberately deals less sustained damage than melee weapons (range is her advantage, and a sleepy Peach stops firing). Daisy's hammer trades speed for reach and knockback.
-- The Sleepy rule is deliberate: after the ~1.5 s intro grace, 2.5 s without real movement/jump input (holding both directions cancels out; attacking never counts) fizzles attacks until you move or jump.
-- The Bob-omb is intentionally rare: its roll only happens when a free spawn slot exists, so a full arena from idle play can go a long time without one (active play sees only a few per round). Its explosion never awards points.
+- A full-size desktop keyboard with a numeric keypad is required for P2's action key in both games (`Num 0` / `Numpad0`); mobile touchscreens are not playable.
+- Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
+- Little Houses: shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
+- Boo Phantoms deliberately fly through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - The page prompts before leaving mid-round, but browser-reserved shortcuts cannot be blocked outright.
-- Boo Phantoms deliberately fly straight through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
-- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`) exist only under `npm run dev`; they are not installed in production builds.
+- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`) exist only under `npm run dev`; they are not installed in production builds.
 - If the Phaser vendor chunk itself fails to load once, a page reload may be needed before starting again; a failed game chunk is retried automatically.
 - Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest).

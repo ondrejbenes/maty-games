@@ -4,16 +4,24 @@ The shell in `src/engine/` and `src/ui/` owns navigation, the lobby, match setti
 handling and the results screen. A minigame only owns what happens inside its 16:9 mount, driven
 through the `MinigameContext` passed to `create(ctx)`.
 
-**Implementation status (2026-12-27):** implemented. The platformer, **Block Bros. Brawl**, lives in
-`src/games/platformer/` (`index.ts`, `rules.ts`, `scene.ts`, `hero-art.ts`, `art.ts`, `sfx.ts`,
-`rules.test.ts`) and includes four heroes (Mario, Luigi, Peach, Daisy) with distinct weapons (melee and
-Peach's ranged Heart Wand projectile), always-visible held weapons and ground facing cues, the Sleepy
-anti-camping rule, seasons/weather, five arena layouts, Boo Phantoms, the rare fused Bob-omb (defuse for
-points or flee its blast) and swappable hero/keyboard sides. All four hero sprites are canonically
-right-facing (Mario's photo cutout is mirrored before the M is drawn; Luigi's photographed power glove is
-removed from the sprite and drawn in-game). Gameplay rules, constants and the game's dev hook are
-documented in `docs/PLATFORMER.md`. This document remains the authority for the shell contract and the
-boundary between engine and minigames.
+**Implementation status (2026-12-28):** two games implemented. Registry order (also lobby order, first =
+default): **Block Bros. Brawl** (`platformer`, `src/games/platformer/`) and **Little Houses**
+(`little-houses`, `src/games/little-houses/`). Both share the four-hero roster (Mario, Luigi, Peach,
+Daisy), swappable hero/keyboard sides and seasons.
+
+- **Block Bros. Brawl** includes distinct weapons (melee and Peach's ranged Heart Wand projectile),
+  always-visible held weapons and ground facing cues, the Sleepy anti-camping rule, seasons/weather, five
+  arena layouts, Boo Phantoms, the rare fused Bob-omb (defuse for points or flee its blast) and 1/2/5 min
+  round lengths. Gameplay rules, constants and dev hook: `docs/PLATFORMER.md`.
+- **Little Houses** is a near-top-down 5×4 town with 19 numbered houses + central plaza, 10-round match
+  structure, a 10 s pick / 15 s fight / 10 s red phase cycle, shiitake swats (Mario/Luigi/Peach/Daisy),
+  the hidden red mushroom (+300 if it survives; squishing it wipes the killer's whole score to 0), four
+  seasons/weather and **no round length** (`usesRoundLength: false`). Gameplay rules/constants and dev
+  hook: `docs/LITTLE_HOUSES.md`.
+
+All four hero sprites are canonically right-facing (Mario's photo cutout is mirrored before the M is
+drawn; Luigi's photographed power glove is removed from the sprite and drawn in-game). This document
+remains the authority for the shell contract and the boundary between engine and minigames.
 
 ## Ownership
 
@@ -31,12 +39,12 @@ index.html                     #app root, favicon, loads src/main.ts
 src/main.ts                    imports bundled pixel font + stylesheet, creates MinigameEngine, installs dev debug hook
 src/ui/style.css               blocky Minecraft/LEGO lobby, HUD, pause and results styles
 src/engine/types.ts            every shared contract type (source of truth)
-src/engine/config.ts           preset metadata, SIDE_KEYS, SIDE_OPTIONS, DEFAULT_CONFIG, validators, roster/side helpers (pickHero, getSides, getSideForHero, getHeroForSide, getActiveHeroes), formatTime
+src/engine/config.ts           preset metadata, SIDE_KEYS, ACTION_SLOTS, SIDE_OPTIONS, DEFAULT_CONFIG, validators, roster/side helpers (pickHero, getSides, getSideForHero, getHeroForSide, getActiveHeroes), per-game helpers (getGameSideKeys, getControlRows, buildControlsHint, gameUsesRoundLength, buildResultsKicker), formatTime
 src/engine/result.ts           getWinner(score, leftHero, rightHero), sanitizeResult(input, roster), makeResult(..., roster, reason?)
-src/engine/registry.ts         MinigameRegistry class + app singleton `registry` (registers platformerGame)
-src/engine/engine.ts           MinigameEngine: screens, lobby auto-swap roster, active-two HUD/results, pause, finish, Play Again, debug API, generic unload guard
-src/engine/config.test.ts      pure tests for presets, 4-hero roster/auto-swap/side helpers, validators, formatTime, active-only winner/result (22 tests)
-src/engine/registry.test.ts    pure tests for registry rules + platformer 4-hero registration metadata (6 tests)
+src/engine/registry.ts         MinigameRegistry class + app singleton `registry` (registers platformerGame then littleHousesGame)
+src/engine/engine.ts           MinigameEngine: screens, lobby auto-swap roster, per-game side keys/controls + ROUND LENGTH visibility, active-two HUD/results, pause, finish, Play Again, debug API, generic unload guard
+src/engine/config.test.ts      pure tests for presets, 4-hero roster/auto-swap/side helpers, validators, per-game side keys/controls rows/hint/kicker, formatTime, active-only winner/result (31 tests)
+src/engine/registry.test.ts    pure tests for registry rules/order + both games' registration metadata (9 tests)
 src/games/platformer/index.ts  platformerGame definition + create(ctx) (resolves season + layout once per round, copies both heroes), pause/resume/destroy, boot-failure fallback, Phaser visibility-listener cleanup, dev hook, lazy Phaser import
 src/games/platformer/rules.ts  pure constants + helpers (layouts, seasons, physics, 4-hero weapons + Peach projectile helpers, always-held weapon mounts/poses `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`, Sleepy idle helper, enemies incl. Boo and Bob-omb + fuse/blast/rarity helpers, spawning, input sides, side spawns, windup, clock, HUD)
 src/games/platformer/scene.ts  BrawlScene (Phaser.Scene): world, seasonal weather, input (capture-phase codes, modifier-chord guard), active-roster players with always-held weapons + facing cues, projectiles, sleepy state, enemies (incl. Bob-omb waddle/fuse UI/defuse/blast), combat, visuals
@@ -44,11 +52,18 @@ src/games/platformer/hero-art.ts procedural right-facing Peach & Daisy voxel fig
 src/games/platformer/art.ts    procedural canvas textures (backdrops per season/layout, enemies incl. Bob-omb/key/explosion/scorch, hero/weapon textures, `TEX.cue` facing chevron, weather, FX)
 src/games/platformer/sfx.ts    WebAudio-synth SFX (incl. Bob-omb ignite/fuse beep/explosion)
 src/games/platformer/rules.test.ts pure gameplay rule tests (88 tests)
+src/games/little-houses/index.ts  littleHousesGame definition (usesRoundLength: false, 4-dir sideKeys/controls) + create(ctx), season resolution, pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
+src/games/little-houses/rules.ts  pure constants + helpers (5×4 town grid/19 houses+plaza, collision/movement, seasons, phases/timings, red-house pick, knock/auto-knock, shiitake/swat/red outcomes, score helpers, chase detour, input sides)
+src/games/little-houses/scene.ts  LittleHousesScene (Phaser.Scene): phase state machine, input, hero/shiitake/red entities, FX, weather, HUD push, debug methods
+src/games/little-houses/art.ts    procedural town/season backdrop, houses, fx, enemy, weather textures
+src/games/little-houses/sfx.ts    WebAudio-synth SFX (knock, door, swat, hit, pop, hurt, KO, respawn, fanfare/bonus/sad, tick, time-up)
+src/games/little-houses/rules.test.ts pure Little Houses rule tests (40 tests)
 public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification)
 assets/                        source photos + assets/processed/ sprite scripts and previews
 docs/ENGINE_CONTRACT.md        this file
 docs/PLATFORMER.md             Block Bros. Brawl gameplay rules, physics, enemy tables, audio, dev hook API
-docs/...                       gameplay docs for future games
+docs/LITTLE_HOUSES.md          Little Houses spec + implementation notes (town grid, phases, balance, red flows, debug hook)
+docs/...                       gameplay docs for other/future games
 README.md                      user-facing overview: quick start, controls, scripts, adding a game
 AGENTS.md                      operating guide for coding agents
 vite.config.ts                 dev/preview host+ports, Vitest node environment, test include pattern
@@ -70,7 +85,11 @@ type SeasonSetting = 'random' | SeasonId;
 type ControlSide = 'left' | 'right';
 type ActionSlot = 'move' | 'jump' | 'attack';
 interface SideKeys { move: string; jump: string; attack: string; }
-/** Per-hero action labels, e.g. { move: 'Move', jump: 'Jump', attack: 'Sword' }. Keys come from SIDE_KEYS. */
+/**
+ * Per-hero action labels, e.g. { move: 'Move', jump: 'Jump', attack: 'Sword' }.
+ * Keys come from SIDE_KEYS unless MinigameDefinition.sideKeys overrides them.
+ * An empty action label hides that row in the lobby controls card and hint.
+ */
 type HeroControls = Record<ActionSlot, string>;
 
 type EnginePhase = 'lobby' | 'playing' | 'paused' | 'results';
@@ -119,8 +138,15 @@ interface MinigameDefinition {
   title: string;
   tagline: string;
   description: string;
-  /** Action labels for all four heroes; the lobby pairs the two active heroes with SIDE_KEYS. */
+  /** Action labels for all four heroes; the lobby pairs each active hero with its side's resolved side keys. */
   controls: Record<PlayerId, HeroControls>;
+  /** Default true. When false the lobby hides ROUND LENGTH and the results kicker omits the duration. */
+  usesRoundLength?: boolean;
+  /**
+   * Per-game key-label overrides merged over SIDE_KEYS (left/right independently; missing or undefined
+   * fields fall back to SIDE_KEYS). An empty key label hides that row in the lobby controls card and hint.
+   */
+  sideKeys?: { left?: Partial<SideKeys>; right?: Partial<SideKeys> };
   create(ctx: MinigameContext): MinigameInstance;
 }
 ```
@@ -129,7 +155,9 @@ Also exported from `src/engine/config.ts`:
 
 - `PLAYER_IDS` (`['mario','luigi','peach','daisy']`), `PLAYERS` (`{ name, color }` per hero: Mario `#e53935`, Luigi `#2e9e3e`, Peach `#ff86c2`, Daisy `#ffb52e`), `DURATION_OPTIONS`, `DIFFICULTY_OPTIONS`.
 - `SEASON_IDS` (`['spring','summer','autumn','winter']`), `SEASON_OPTIONS` (`RANDOM`/`SPRING`/`SUMMER`/`AUTUMN`/`WINTER` with short hints), `SIDE_OPTIONS` (all four heroes: `MARIO` Sword, `LUIGI` Power Glove, `PEACH` Heart Wand, `DAISY` Flower Hammer; used for both side selectors).
-- `SIDE_KEYS`: `{ left: { move: 'A / D', jump: 'W', attack: 'F' }, right: { move: '← / →', jump: '↑', attack: 'Num 0' } }`. The physical right attack code is `Numpad0`; `Ctrl` and `/` are not mapped.
+- `SIDE_KEYS`: default `{ left: { move: 'A / D', jump: 'W', attack: 'F' }, right: { move: '← / →', jump: '↑', attack: 'Num 0' } }`. The physical right attack code is `Numpad0`; `Ctrl` and `/` are not mapped.
+- `ACTION_SLOTS`: `['move', 'jump', 'attack']` (fixed controls row order).
+- Per-game helpers: `getGameSideKeys(overrides?)` returns fresh `{ left, right }` `SideKeys` merged over `SIDE_KEYS` (left/right independently; missing or `undefined` fields fall back; empty-string labels are kept; never mutates `SIDE_KEYS`); `getControlRows(keys, actions)` returns `{ slot, keys, action }[]` skipping slots whose key label or action label is empty/whitespace; `buildControlsHint(sideKeys, leftActions, rightActions)` builds the lobby hero-rows hint from the visible key labels; `gameUsesRoundLength(game?)` returns `game?.usesRoundLength !== false`; `buildResultsKicker(durationSec, difficulty, season, usesRoundLength = true)` returns `ROUND COMPLETE · [<duration> · ]<difficulty> · <season>` (`RANDOM SEASON` when random).
 - `DEFAULT_CONFIG`: frozen `{ durationSec: 120, difficulty: 'normal', season: 'random', leftHero: 'mario', rightHero: 'luigi' }`.
 - Validators: `isDurationSec`, `isDifficulty`, `isSeasonId`, `isSeasonSetting`, `isPlayerId`, `isLeftHero`, `isRightHero`, `isValidRoster(left, right)` (both known heroes and `left !== right`).
 - Pure helpers: `getSeasonLabel(setting)` (returns option label, e.g. `'WINTER'`, `'RANDOM'`), `pickHero(config, side, hero)` (applies a lobby pick: if `hero` is on the other side, that side auto-swaps to the picker's previous hero, so both sides stay distinct), `getSides(config)` -> `{ left, right }` (needs `leftHero` + `rightHero`), `getHeroForSide(config, side)`, `getSideForHero(config, hero)` -> `'left' | 'right' | null` (null for an inactive hero), `getActiveHeroes(config)` -> `[leftHero, rightHero]` in side order, `HeroRoster = Pick<MatchConfig, 'leftHero' | 'rightHero'>`.
@@ -162,7 +190,21 @@ results --Change Settings--------------------------> lobby
   the picker's previous hero. After each pick the engine syncs both radio rows and re-renders the
   controls cards. There are 12 ordered rosters (six unordered pairs).
 - Lobby renders game options, game title/description and the controls cards from the registry, so a
-  second game requires only a definition + one `registry.register(...)` call in `src/engine/registry.ts`.
+  new game requires only a definition + one `registry.register(...)` call in `src/engine/registry.ts`.
+  Selected game id persists through Play Again / End Round / Change Settings; the default is the first
+  registered game (`platformer`); `little-houses` is registered second.
+- **ROUND LENGTH visibility:** the setup fieldset (`[data-duration-group]`) is hidden when the selected
+  game sets `usesRoundLength: false` (initial render respects the first registered game; hero picks
+  re-render without changing visibility). While hidden, `config.durationSec` keeps its value (default
+  `120`) and stays changeable normally once a game with round length is selected again. Hiding the
+  fieldset leaves no gap; the setup panel shrinks to fit. Difficulty, season and hero rows are unaffected.
+- **Controls cards / hint / legends:** cards use the game's resolved side keys
+  (`getGameSideKeys(game.sideKeys)`) instead of raw `SIDE_KEYS`. Slots whose resolved key label or the
+  active hero's action label is empty are skipped (e.g. a game with `jump: ''` shows only Move and its
+  attack row); card headers and `P1 · LEFT KEYS` / `P2 · RIGHT KEYS` tags are unchanged. The hero-row
+  legends and the hint line under the hero rows (`[data-hero-hint]`, e.g. `P1 left keys: A / D + W + F ·
+  P2 right keys: ← / → + ↑ + Num 0 · P2 gets the other hero.`) are generated from the same resolved keys
+  and visible slots; the `P` / `Esc` controls note is unchanged.
 - `Start Game` / `Play Again` always create a brand-new instance: the previous instance is destroyed
   and `ctx.mount` is emptied first. Play Again reuses the saved lobby settings (including `season`,
   `leftHero` and `rightHero`); resolving `'random'` and rolling a fresh arena layout is the game's job
@@ -173,7 +215,11 @@ results --Change Settings--------------------------> lobby
   maxHp"` label. Inactive heroes are never shown; the engine keeps its HUD panel refs keyed by side
   (`left`/`right`), not by fixed hero.
 - Results: kicker shows round length, difficulty and the **configured** season (`RANDOM SEASON` when
-  `season: 'random'`, otherwise e.g. `WINTER`); it does not know the resolved season. Only the two
+  `season: 'random'`, otherwise e.g. `WINTER`) for games with round length (`ROUND COMPLETE · 2 MIN ·
+  NORMAL · SPRING`); when the selected game sets `usesRoundLength: false` the duration is omitted
+  (`ROUND COMPLETE · HARD · SPRING` / `ROUND COMPLETE · EASY · RANDOM SEASON`). The game is looked up
+  from the registry by the persisted selected game id (falling back to the first registered game if
+  missing). The kicker does not know the resolved season. Only the two
   active heroes are rendered, in side order, with side tags (`P1 · LEFT KEYS` / `P2 · RIGHT KEYS`),
   names, colours, hearts and scores. Title is `WINNER: <NAME>` or `DRAW!`; sub copy uses the winner's
   name; a `★ WINNER` badge appears only on the winner's card (none on a draw). Both the winner and the
@@ -193,9 +239,10 @@ results --Change Settings--------------------------> lobby
    Hammer). In the platformer, keys and start/respawn positions follow the keyboard side (left-side
    hero at x = 220, right-side hero at x = 1060, via `SIDE_SPAWNS` / `playerSpawn(leftHero, hero)` /
    `spawnXForHero` in `rules.ts`), while characters, weapons, HP, scores and HUD panels stay with the
-   hero. The fixed side keys are `SIDE_KEYS`: left side P1 = A/D, W, F; right side P2 = ←/→, ↑, Num 0
-   (`Numpad0`). Games can import pure constants/helpers from `src/engine/config.ts`; do not import
-   engine state.
+   hero. The default side keys are `SIDE_KEYS`: left side P1 = A/D, W, F; right side P2 = ←/→, ↑, Num 0
+   (`Numpad0`). A game's lobby key labels may be overridden via `sideKeys`, but the game itself reads
+   its own physical keys and must keep the actual key handling consistent with what its lobby copy shows.
+   Games can import pure constants/helpers from `src/engine/config.ts`; do not import engine state.
 3. Recommended Phaser setup (design resolution 1280x720, FIT to the mount, pixel art):
 
    ```ts
@@ -267,10 +314,11 @@ results --Change Settings--------------------------> lobby
    - `destroy()` — called on Quit, End Round, results, Play Again and engine teardown/HMR. Release
      everything: `game.destroy(true)`, all listeners, timers, tweens, audio, object URLs and any DOM
      you added. It must be safe to call more than once. After it returns, `ctx.mount` must be reusable
-     for a new Phaser game immediately (Play Again creates a new instance right after). The platformer
-     also compensates for a Phaser 3.90 leak in `destroy()` (removes Phaser's `document`
-     `visibilitychange` listener and restores the `window.onblur`/`onfocus` handlers it overwrote; see
-     `docs/PLATFORMER.md`).
+     for a new Phaser game immediately (Play Again creates a new instance right after). Both current
+     games also compensate for a Phaser 3.90 leak in `destroy()` (remove Phaser's `document`
+     `visibilitychange` listener and restore the `window.onblur`/`onfocus` handlers it overwrote; see
+     `docs/PLATFORMER.md` and `docs/LITTLE_HOUSES.md`). Both also show a mount-local boot-failure card
+     and cache-bust retry a failed scene chunk on the next Start.
    - If `create()` throws, the engine logs the error, cleans `ctx.mount` and returns to the lobby
      with an inline error. Attach global listeners late or clean them up on failure.
    - `updateHud`/`finish` passed to an old instance are token-guarded; stale async callbacks from a
@@ -294,11 +342,14 @@ results --Change Settings--------------------------> lobby
 - While playing (not paused), the engine calls `preventDefault()` on scroll keys: Space, Arrow keys,
   PageUp, PageDown, Home, End — unless the event target is inside a `button`, `input`, `select`,
   `textarea`, `a` or `[contenteditable="true"]` (so keyboard users can still operate HUD buttons).
-  Games must preventDefault every key they map in their own input handling. The platformer's
-  capture-phase handler ignores events carrying `ctrlKey`, `metaKey` or `altKey` (so browser shortcuts
-  such as `Ctrl+P` behave normally), then preventDefaults its eight mapped codes (`KeyA`, `KeyD`,
-  `KeyW`, `KeyF`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `Numpad0`) while the scene is active. Nothing
-  is prevented while paused (overlay keeps normal keys).
+  Games must preventDefault every key they map in their own input handling. Both current games use
+  capture-phase `window` handlers that ignore events carrying `ctrlKey`, `metaKey` or `altKey` (so
+  browser shortcuts such as `Ctrl+P` behave normally), then preventDefault only their mapped codes while
+  the scene is active (nothing is prevented while paused; the overlay keeps normal keys). The platformer
+  maps eight codes (`KeyA`, `KeyD`, `KeyW`, `KeyF`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `Numpad0`);
+  Little Houses maps ten for 4-directional movement + action (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `KeyF`,
+  `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Numpad0`). `sideKeys` only changes lobby labels;
+  each game's real key handling stays in its own scene.
 - **Phaser keyboard caveat:** Phaser's keyboard plugin ignores events that are already
   `defaultPrevented`, so engine-prevented Arrow/Space keydowns never reach Phaser key objects. A
   Phaser game that needs those keys must either:
@@ -321,23 +372,29 @@ results --Change Settings--------------------------> lobby
 ## Controls copy conventions
 
 `MinigameDefinition.controls` is `Record<PlayerId, HeroControls>` with an entry for **all four**
-heroes: `{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`. The lobby renders
-two side cards for the active roster (`config.leftHero` / `config.rightHero`):
+heroes: `{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`. Resolved side
+keys are `getGameSideKeys(definition.sideKeys)` (default `SIDE_KEYS`). The lobby renders two side cards
+for the active roster (`config.leftHero` / `config.rightHero`):
 
 - Card 1 (left keys, P1): header = `leftHero` name colored with `PLAYERS[hero].color` plus tag
-  `P1 · LEFT KEYS`; rows pair `SIDE_KEYS.left` with that hero's actions.
+  `P1 · LEFT KEYS`; rows pair resolved `left` keys with that hero's actions.
 - Card 2 (right keys, P2): header = `rightHero` name plus tag `P2 · RIGHT KEYS`; rows pair
-  `SIDE_KEYS.right` with that hero's actions.
-- Row order is fixed `move`, `jump`, `attack` as `<kbd>{keys}</kbd> {action}`.
+  resolved `right` keys with that hero's actions.
+- Row order is fixed `move`, `jump`, `attack` as `<kbd>{keys}</kbd> {action}`. A row is skipped when
+  the resolved key label or the hero's action label is empty (`''`, or whitespace only), so a game with
+  no jump row simply sets `jump: ''` in its hero `controls` (and optionally `jump: ''` in `sideKeys`).
 - `action` labels: short Title Case verb/noun tied to the hero (`Move`, `Jump`, then `Sword`,
-  `Power Glove`, `Heart Wand`, `Flower Hammer`). Keys are never embedded in `controls`; they always
-  come from `SIDE_KEYS` (`A / D`, `W`, `F` left; `← / →`, `↑`, `Num 0` right).
+  `Power Glove`, `Heart Wand`, `Flower Hammer`). Keys are never embedded in `controls`; they come from
+  `getGameSideKeys(sideKeys)` (default: `A / D`, `W`, `F` left; `← / →`, `↑`, `Num 0` right).
 - Changing either hero re-renders both cards, so action labels always pair with the keys of that
   hero's side (e.g. Peach on left shows `F` Heart Wand; Daisy on right shows `Num 0` Flower Hammer).
+- The hero-row legend chips and the hint line under the hero rows are also generated from the resolved
+  keys and visible slots, e.g. default: `P1 left keys: A / D + W + F · P2 right keys: ← / → + ↑ +
+  Num 0 · P2 gets the other hero.`
 - Header, tagline and description should be kid-friendly and mention what the game is; the engine
   already adds the shared pause hint (`P` or `Esc`).
 
-Current platformer controls metadata (action labels only; keys come from `SIDE_KEYS`):
+Current platformer controls metadata (action labels only; keys come from default `SIDE_KEYS`):
 
 ```ts
 controls: {
@@ -353,23 +410,51 @@ Move, `W` Jump, `F` Sword); P2 right Luigi (`← / →` Move, `↑` Jump, `Num 0
 `leftHero: 'peach'`, `rightHero: 'daisy'`: P1 left Peach (`F` Heart Wand), P2 right Daisy (`Num 0`
 Flower Hammer).
 
+Example for a game without jump that uses a custom four-way key layout (e.g. Little Houses):
+
+```ts
+usesRoundLength: false,
+sideKeys: {
+  left: { move: 'W A S D', jump: '', attack: 'F' },
+  right: { move: '← ↑ ↓ →', jump: '', attack: 'Num 0' },
+},
+controls: {
+  mario: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+  luigi: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+  peach: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+  daisy: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+},
+```
+
+Lobby result: ROUND LENGTH hidden; cards show P1 `W A S D` Move and `F` Knock / Swat, P2 `← ↑ ↓ →`
+Move and `Num 0` Knock / Swat; hint `P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 ·
+P2 gets the other hero.`; results kicker omits the duration (e.g. `ROUND COMPLETE · NORMAL · SPRING`).
+Gameplay keys themselves are read by the game; `sideKeys` only controls lobby copy.
+
 ## Registry
 
 `src/engine/registry.ts` exports `MinigameRegistry` (`register`, `has`, `get`, `list`) and the app
 singleton `registry`. `register` throws on empty ids and duplicate ids; `list()` preserves
-registration order. `registry` currently registers `platformerGame` from
-`src/games/platformer/index.ts`. Adding a game: create
+registration order. `registry` currently registers `platformerGame` (`src/games/platformer/index.ts`)
+first and `littleHousesGame` (`src/games/little-houses/index.ts`) second. Adding a game: create
 `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (Node-import-safe; lazy-load Phaser and
 the scene inside `create()`), import it in `src/engine/registry.ts` and call
 `registry.register(newGame)` once. No engine changes needed; the lobby lists games in registration
-order and renders each game's `controls` card automatically.
+order and renders each game's `controls` cards and hint automatically. Optional definition fields:
+set `usesRoundLength: false` to hide the lobby ROUND LENGTH field and omit the duration from the
+results kicker; set `sideKeys` to override lobby key labels per side (merged over `SIDE_KEYS`; `''`
+hides that row); set hero `controls` action labels to `''` to hide a row (e.g. `jump: ''`). The game
+still owns its actual keyboard handling and ignores unused `config.durationSec` when it opts out.
+`MatchConfig` and `ctx.config` are unchanged (`durationSec` is still present and valid).
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **116 tests** today —
-  22 config + 6 registry (engine 28) and 88 platformer rules (`rules.test.ts`). Pure gameplay helpers
-  can be tested the same way. Because `registry.test.ts` imports the registered game definitions,
-  every game `index.ts` must be Node-import-safe (no top-level `phaser`/DOM access).
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **168 tests** today —
+  31 config + 9 registry (engine 40), 88 platformer rules (`platformer/rules.test.ts`) and 40 Little
+  Houses rules (`little-houses/rules.test.ts`). Pure gameplay helpers can be tested the same way.
+  Because `registry.test.ts` imports the registered game definitions (and asserts order
+  `['platformer', 'little-houses']`), every game `index.ts` must be Node-import-safe (no top-level
+  `phaser`/DOM access).
 - In dev builds only (`npm run dev`), `window.__minigameDebug` implements `EngineDebugApi`:
 
   ```ts
@@ -403,9 +488,19 @@ order and renders each game's `controls` card automatically.
   Boo 22, projectiles/attack FX 24–26, nameplates 44, `Zzz` 45, telegraph 60. Booting/destroyed
   snapshots expose `resolvedSeason`, `layoutId`, `layoutName`, `leftHero`, `rightHero`, `sides`.
   See `docs/PLATFORMER.md` for the full API and snapshot shape.
-- Neither debug hook is installed in production builds (`vite build`); keep new hooks dev-only,
-  minimal, and cleaned up on destroy. `setEnemyFuse` and the other dev-hook identifiers are absent
-  from the production bundle.
+- Little Houses exposes `window.__littleHousesDebug` in dev builds only (gated by `import.meta.env.DEV`,
+  deleted on destroy): `snapshot()`, `knockHouse(houseId, byHero?)` (pick phase only; `byHero` defaults
+  to `leftHero`), `placePlayer(hero, x, y)`, `damageShiitake(id, amount, byHero)`, `damageRed(amount,
+  byHero)` (red phase only), `setPhaseTimeLeft(ms)` (clamped to the current phase length). Live
+  snapshots include `phase`, `round`, `phaseTimeLeftMs`, `resolvedSeason`, `leftHero`, `rightHero`,
+  `sides`, `scores`/`hp`/`maxHp` (all four keys, inactive 0), `redHouseId`, `redRevealed`, `finder`,
+  `houses`, `players` (active two in side order with weapon/held fields), `shiitakes`, `redMushroom`,
+  `lastReason`, `input` (`held`, `left`, `right`), `paused`, `ended`, `difficulty`; booting/destroyed
+  snapshots return `resolvedSeason`, `leftHero`, `rightHero`, `sides`, `roster`. See
+  `docs/LITTLE_HOUSES.md` for full shapes.
+- None of the debug hooks (`__minigameDebug`, `__platformerDebug`, `__littleHousesDebug`) is installed in
+  production builds (`vite build`); keep new hooks dev-only, minimal, and cleaned up on destroy.
+  `setEnemyFuse` and the other dev-hook identifiers are absent from the production bundle.
 
 ## Scripts
 
