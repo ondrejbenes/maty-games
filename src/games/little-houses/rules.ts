@@ -310,7 +310,7 @@ export function seasonTagline(season: SeasonId): string {
 // ---------------------------------------------------------------- rules & timings
 
 export const TOTAL_ROUNDS = 10;
-export const PICK_MS = 10000;
+export const PICK_MS = 20000;
 export const FIGHT_MS = 15000;
 export const RED_MS = 10000;
 export const INTRO_MS = 1300;

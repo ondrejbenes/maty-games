@@ -442,9 +442,10 @@ describe('red house & knocking', () => {
 });
 
 describe('rounds, timers & HUD clock', () => {
-  it('uses the spec timings: 10 rounds, 10 s pick, 15 s fight, 10 s red, 1.3 s intro, 0.9 s ending', () => {
+  it('uses the spec timings: 10 rounds, 20 s pick, 15 s fight, 10 s red, 1.3 s intro, 0.9 s ending', () => {
     expect(TOTAL_ROUNDS).toBe(10);
-    expect(PICK_MS).toBe(10000);
+    expect(PICK_MS).toBe(20000);
+    expect(PHASE_MS.pick).toBe(20000);
     expect(FIGHT_MS).toBe(15000);
     expect(RED_MS).toBe(10000);
     expect(INTRO_MS).toBe(1300);
@@ -476,8 +477,9 @@ describe('rounds, timers & HUD clock', () => {
   });
 
   it('shows phase-appropriate HUD time: full pick time in intro, only pick/fight/red count down', () => {
-    expect(hudTimeForPhase('intro', 0)).toBe(10000);
+    expect(hudTimeForPhase('intro', 0)).toBe(20000);
     expect(hudTimeForPhase('pick', 4321)).toBe(4321);
+    expect(hudTimeForPhase('pick', 25000)).toBe(20000);
     expect(hudTimeForPhase('fight', 12000)).toBe(12000);
     expect(hudTimeForPhase('red', 777)).toBe(777);
     expect(hudTimeForPhase('pick', -5)).toBe(0);
@@ -535,7 +537,7 @@ describe('rounds, timers & HUD clock', () => {
     });
     const initial = initialHud({ leftHero: 'mario', rightHero: 'luigi' });
     expect(initial).toEqual({
-      timeLeftMs: 10000,
+      timeLeftMs: 20000,
       score: { mario: 0, luigi: 0, peach: 0, daisy: 0 },
       hp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
       maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
