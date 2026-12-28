@@ -10,7 +10,9 @@ import {
   ENEMY_MOTION,
   ENEMY_POINTS,
   ENEMY_TYPES,
+  FACING_CUE,
   GAMEPLAY_KEY_CODES,
+  HELD_WEAPONS,
   GROUND_TOP,
   HEART_PROJECTILE,
   INTRO_BANNER_MS,
@@ -55,6 +57,7 @@ import {
   fuseSpinRadPerSec,
   getLayout,
   hasActiveInput,
+  heldWeaponPose,
   heroInput,
   heroMap,
   heroTag,
@@ -1499,5 +1502,102 @@ describe('round clock and HUD helpers', () => {
     expect(playerSpawn('daisy', 'peach')).toEqual(SIDE_SPAWNS.right);
     expect(playerSpawn('mario', 'peach')).toEqual(SIDE_SPAWNS.right);
     expect(playerSpawn('peach', 'mario')).toEqual(SIDE_SPAWNS.right);
+  });
+});
+
+describe('held weapons and facing cue', () => {
+  const restInput = { attackPhase: null, timeMs: 0, speed: 0, grounded: true, vy: 0, sleepy: false };
+
+  it('mounts a weapon for all four heroes with attack animation covering the hitbox window', () => {
+    for (const id of PLAYER_IDS) {
+      const spec = HELD_WEAPONS[id];
+      expect(spec.attackAnimMs).toBeGreaterThanOrEqual(WEAPONS[id].activeMs);
+      expect(spec.attackAnimMs).toBeGreaterThan(0);
+      expect(spec.restScale).toBeGreaterThan(0);
+      expect(Number.isFinite(spec.restGripX + spec.restGripY + spec.restAngleDeg + spec.sleepyDroopDeg + spec.swayDeg)).toBe(true);
+    }
+  });
+
+  it('places the held weapon in front of the hero at rest, mirrored exactly when facing left', () => {
+    for (const id of PLAYER_IDS) {
+      const right = heldWeaponPose(id, 1, restInput);
+      const left = heldWeaponPose(id, -1, restInput);
+      expect(right.flipX).toBe(false);
+      expect(left.flipX).toBe(true);
+      expect(right.x).toBeGreaterThan(20); // clear in front of the 44 px body / torso letters
+      expect(left.x).toBeCloseTo(-right.x, 9);
+      expect(left.y).toBeCloseTo(right.y, 9);
+      expect(left.angleDeg).toBeCloseTo(-right.angleDeg, 9);
+      expect(left.scale).toBeCloseTo(right.scale, 9);
+    }
+  });
+
+  it('mirrors every attack phase, sleepy, walk and air pose across facing', () => {
+    const inputs = [
+      { ...restInput, attackPhase: 0 },
+      { ...restInput, attackPhase: 0.18 },
+      { ...restInput, attackPhase: 0.55 },
+      { ...restInput, attackPhase: 1 },
+      { ...restInput, sleepy: true },
+      { ...restInput, speed: 200, timeMs: 123 },
+      { ...restInput, grounded: false, vy: -900 },
+    ];
+    for (const id of PLAYER_IDS) {
+      for (const input of inputs) {
+        const r = heldWeaponPose(id, 1, input);
+        const l = heldWeaponPose(id, -1, input);
+        expect(l.x).toBeCloseTo(-r.x, 9);
+        expect(l.y).toBeCloseTo(r.y, 9);
+        expect(l.angleDeg).toBeCloseTo(-r.angleDeg, 9);
+        expect(l.flipX).toBe(true);
+        expect(l.scale).toBeCloseTo(r.scale, 9);
+      }
+    }
+  });
+
+  it('swings/thrusts/casts/smashes forward during the attack and returns to the rest pose', () => {
+    for (const id of PLAYER_IDS) {
+      const rest = heldWeaponPose(id, 1, restInput);
+      const start = heldWeaponPose(id, 1, { ...restInput, attackPhase: 0 });
+      const strike = heldWeaponPose(id, 1, { ...restInput, attackPhase: 0.55 });
+      const done = heldWeaponPose(id, 1, { ...restInput, attackPhase: 1 });
+      expect(start.x).toBeCloseTo(rest.x, 6);
+      expect(done.x).toBeCloseTo(start.x, 6);
+      expect(done.y).toBeCloseTo(start.y, 6);
+      expect(done.angleDeg).toBeCloseTo(start.angleDeg, 6);
+      expect(done.scale).toBeCloseTo(start.scale, 9);
+      // Strike reaches further forward and keeps the weapon clear of the ground line (feet y = 0).
+      expect(strike.x).toBeGreaterThan(rest.x + 5);
+      expect(strike.y - 20).toBeLessThan(0);
+      // Out-of-range / non-finite phases clamp back to rest instead of producing NaN poses.
+      expect(heldWeaponPose(id, 1, { ...restInput, attackPhase: -2 }).x).toBeCloseTo(start.x, 6);
+      expect(heldWeaponPose(id, 1, { ...restInput, attackPhase: 5 }).x).toBeCloseTo(start.x, 6);
+      expect(heldWeaponPose(id, 1, { ...restInput, attackPhase: Number.NaN }).x).toBeCloseTo(rest.x, 6);
+      expect(heldWeaponPose(id, -1, { ...restInput, attackPhase: 5 }).x).toBeCloseTo(-start.x, 6);
+    }
+  });
+
+  it('droops the weapon while sleepy and tilts it with walk sway and air velocity', () => {
+    for (const id of PLAYER_IDS) {
+      const rest = heldWeaponPose(id, 1, restInput);
+      const sleepy = heldWeaponPose(id, 1, { ...restInput, sleepy: true });
+      expect(sleepy.angleDeg).toBeGreaterThan(rest.angleDeg + 10);
+      expect(sleepy.y).toBeGreaterThan(rest.y); // hand/weapon lowers, still above the feet
+      expect(sleepy.y).toBeLessThan(0);
+      const jumping = heldWeaponPose(id, 1, { ...restInput, grounded: false, vy: -900 });
+      const falling = heldWeaponPose(id, 1, { ...restInput, grounded: false, vy: 900 });
+      expect(jumping.angleDeg).toBeLessThan(rest.angleDeg);
+      expect(falling.angleDeg).toBeGreaterThan(rest.angleDeg);
+    }
+    const a = heldWeaponPose('mario', 1, { ...restInput, speed: 275, timeMs: 40 });
+    const b = heldWeaponPose('mario', 1, { ...restInput, speed: 275, timeMs: 127 });
+    expect(a.angleDeg).not.toBeCloseTo(b.angleDeg, 3);
+  });
+
+  it('keeps the ground facing cue ahead of the feet, pointing along facing', () => {
+    expect(FACING_CUE.offsetX).toBeGreaterThan(PLAYER.bodyW / 2);
+    expect(FACING_CUE.offsetX).toBeLessThan(60);
+    expect(FACING_CUE.offsetY).toBeLessThan(0);
+    expect(FACING_CUE.offsetY).toBeGreaterThan(-PLAYER.bodyH / 2);
   });
 });

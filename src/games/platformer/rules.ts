@@ -277,6 +277,159 @@ export const WEAPONS: Record<PlayerId, WeaponSpec> = {
   daisy: { name: 'Flower Hammer', kind: 'melee', cooldownMs: 650, activeMs: 190, reach: 108, damage: 2, knockbackX: 480, knockbackY: -320, staggerMs: 400 },
 };
 
+// ---------------------------------------------------------------- held weapons & facing cue
+
+/**
+ * Always-visible held weapon mounting data. Angles are clockwise-positive screen degrees for a
+ * right-facing hero; the left-facing pose is the exact mirror. Texture keys live in `art.ts`/`scene.ts`.
+ */
+export interface HeldWeaponSpec {
+  /** Grip point relative to the texture centre (right-facing, unrotated), texture px. */
+  gripFromCenterX: number;
+  gripFromCenterY: number;
+  /** Front-hand grip position relative to the player's feet at rest, facing right. */
+  restGripX: number;
+  restGripY: number;
+  restAngleDeg: number;
+  restScale: number;
+  /** Full attack animation (windup, strike at 55 %, recovery); always >= WEAPONS[id].activeMs. */
+  attackAnimMs: number;
+  /** Extra forward angle while sleepy: the weapon droops but stays visible. */
+  sleepyDroopDeg: number;
+  /** Walk sway amplitude in degrees. */
+  swayDeg: number;
+  /** Idle/walk phase offset (ms) so both heroes never bob in lockstep. */
+  phaseMs: number;
+}
+
+export const HELD_WEAPONS: Record<PlayerId, HeldWeaponSpec> = {
+  mario: { gripFromCenterX: -32, gripFromCenterY: 0, restGripX: 36, restGripY: -52, restAngleDeg: -38, restScale: 0.88, attackAnimMs: 255, sleepyDroopDeg: 50, swayDeg: 5, phaseMs: 0 },
+  luigi: { gripFromCenterX: 0, gripFromCenterY: 16, restGripX: 44, restGripY: -46, restAngleDeg: 8, restScale: 0.64, attackAnimMs: 327, sleepyDroopDeg: 28, swayDeg: 2.5, phaseMs: 700 },
+  peach: { gripFromCenterX: 0, gripFromCenterY: 18, restGripX: 36, restGripY: -56, restAngleDeg: 10, restScale: 0.95, attackAnimMs: 273, sleepyDroopDeg: 46, swayDeg: 4, phaseMs: 1400 },
+  daisy: { gripFromCenterX: 0, gripFromCenterY: 32, restGripX: 46, restGripY: -44, restAngleDeg: 26, restScale: 0.68, attackAnimMs: 345, sleepyDroopDeg: 24, swayDeg: 3.5, phaseMs: 2100 },
+};
+
+export interface HeldPoseInput {
+  /** 0..1 progress through the attack animation, or null when not attacking. */
+  attackPhase: number | null;
+  /** Scene time in ms (idle/walk sway; frozen on pause). */
+  timeMs: number;
+  /** Horizontal speed magnitude in px/s. */
+  speed: number;
+  grounded: boolean;
+  vy: number;
+  sleepy: boolean;
+}
+
+export interface HeldWeaponPose {
+  /** Weapon centre offset from the player's feet (sprite origin), px. */
+  x: number;
+  y: number;
+  /** Phaser rotation in degrees (clockwise-positive). */
+  angleDeg: number;
+  flipX: boolean;
+  scale: number;
+}
+
+interface GripPose {
+  gx: number;
+  gy: number;
+  angleDeg: number;
+  scale: number;
+}
+
+interface AttackKey extends GripPose {
+  t: number;
+}
+
+/** Windup and strike keyframes per hero; rest comes from HELD_WEAPONS and recovery ends at 100 %. */
+const ATTACK_KEYS: Record<PlayerId, [AttackKey, AttackKey]> = {
+  mario: [
+    { t: 0.18, gx: 36, gy: -58, angleDeg: -88, scale: 0.9 },
+    { t: 0.55, gx: 42, gy: -54, angleDeg: 28, scale: 0.9 },
+  ],
+  luigi: [
+    { t: 0.18, gx: 30, gy: -46, angleDeg: 2, scale: 0.72 },
+    { t: 0.55, gx: 82, gy: -52, angleDeg: -8, scale: 1.0 },
+  ],
+  peach: [
+    { t: 0.18, gx: 30, gy: -62, angleDeg: -20, scale: 0.95 },
+    { t: 0.55, gx: 46, gy: -68, angleDeg: 26, scale: 1.06 },
+  ],
+  daisy: [
+    { t: 0.18, gx: 44, gy: -64, angleDeg: -96, scale: 0.82 },
+    { t: 0.55, gx: 50, gy: -40, angleDeg: 96, scale: 0.92 },
+  ],
+};
+
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const easeInOut = (t: number): number => (t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2);
+const easeOutCubic = (t: number): number => 1 - (1 - t) ** 3;
+const mixNum = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+function mixPose(a: GripPose, b: GripPose, t: number): GripPose {
+  return {
+    gx: mixNum(a.gx, b.gx, t),
+    gy: mixNum(a.gy, b.gy, t),
+    angleDeg: mixNum(a.angleDeg, b.angleDeg, t),
+    scale: mixNum(a.scale, b.scale, t),
+  };
+}
+
+/** Windup -> strike (at 55 %, when the hitbox ends) -> recover to rest at 100 %. */
+function attackGripPose(hero: PlayerId, phase: number): GripPose {
+  const spec = HELD_WEAPONS[hero];
+  const rest: GripPose = { gx: spec.restGripX, gy: spec.restGripY, angleDeg: spec.restAngleDeg, scale: spec.restScale };
+  const [windup, strike] = ATTACK_KEYS[hero];
+  const p = clamp01(phase);
+  if (p <= windup.t) return mixPose(rest, windup, easeInOut(p / windup.t));
+  if (p <= strike.t) return mixPose(windup, strike, easeOutCubic((p - windup.t) / (strike.t - windup.t)));
+  return mixPose(strike, rest, easeInOut((p - strike.t) / (1 - strike.t)));
+}
+
+/**
+ * Always-held weapon pose for a living hero, from facing/attack/sleep/motion state. The left-facing
+ * pose is the exact horizontal mirror of the right-facing one (flipX + negated angle around the
+ * flipped texture centre), so the weapon always sits on the facing side and bobs/swings identically.
+ */
+export function heldWeaponPose(hero: PlayerId, dir: Facing, input: HeldPoseInput): HeldWeaponPose {
+  const spec = HELD_WEAPONS[hero];
+  const phase = input.attackPhase !== null && Number.isFinite(input.attackPhase) ? clamp01(input.attackPhase) : null;
+  let pose: GripPose;
+  if (phase !== null) {
+    pose = attackGripPose(hero, phase);
+  } else {
+    const t = Number.isFinite(input.timeMs) ? input.timeMs : 0;
+    const speed = Number.isFinite(input.speed) ? Math.abs(input.speed) : 0;
+    const vy = Number.isFinite(input.vy) ? input.vy : 0;
+    const moving = input.grounded && speed > 20;
+    pose = { gx: spec.restGripX, gy: spec.restGripY, angleDeg: spec.restAngleDeg, scale: spec.restScale };
+    if (input.grounded) {
+      const wave = moving ? Math.sin((t + spec.phaseMs) * 0.018) : Math.sin((t + spec.phaseMs) * 0.0035);
+      pose.gy += wave * (moving ? 2.5 : 1.2);
+      if (moving) pose.angleDeg += wave * spec.swayDeg;
+    } else {
+      pose.angleDeg += Math.max(-6, Math.min(6, vy / 150));
+    }
+    if (input.sleepy) {
+      pose.angleDeg += spec.sleepyDroopDeg;
+      pose.gy += 5;
+    }
+  }
+  const flipX = dir < 0;
+  const angleDeg = flipX ? -pose.angleDeg : pose.angleDeg;
+  const a = angleDeg * (Math.PI / 180);
+  // Grip offset from the texture centre: mirrored on x for a left-facing hero, then rotated with the image.
+  const lx = (flipX ? -spec.gripFromCenterX : spec.gripFromCenterX) * pose.scale;
+  const ly = spec.gripFromCenterY * pose.scale;
+  const rx = lx * Math.cos(a) - ly * Math.sin(a);
+  const ry = lx * Math.sin(a) + ly * Math.cos(a);
+  return { x: dir * pose.gx - rx, y: pose.gy - ry, angleDeg, flipX, scale: pose.scale };
+}
+
+/** Ground facing cue (blocky hero-coloured chevron at the feet): offset from the player's feet, facing right. */
+export const FACING_CUE = { offsetX: 38, offsetY: -8 } as const;
+
 /** A straight-flying projectile (Peach's heart): position, velocity and age. */
 export interface ProjectileState {
   x: number;

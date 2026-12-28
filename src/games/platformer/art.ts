@@ -28,6 +28,7 @@ export const TEX = {
   heart: 'brawl-heart',
   hammer: 'brawl-hammer',
   flowerShock: 'brawl-flower-shock',
+  cue: 'brawl-facing-cue',
   zzz: 'brawl-zzz',
   weather: {
     petal: 'brawl-w-petal',
@@ -867,6 +868,11 @@ function drawFlowerShock(g: Ctx): void {
       px(g, cx + Math.cos(a + 0.4) * leaf - 5, cy + Math.sin(a + 0.4) * leaf - 5, 10, 10, 'rgba(92, 201, 75, 0.92)');
     }
   }
+}
+
+/** Blocky right-pointing chevron at the hero's feet, tinted per hero in the scene (mirrored for left). */
+function drawFacingCue(g: Ctx): void {
+  drawMatrix(g, ['.KKK..', 'KWWWK.', 'KWWWWK', 'KWWWK.', '.KKK..'], { K: INK, W: '#ffffff' }, 3);
 }
 
 /** Small blocky "Z" for sleepy particles. */
@@ -1780,6 +1786,7 @@ export function buildTextures(scene: Phaser.Scene, season: SeasonId, layout: Lay
   canvasTexture(scene, TEX.heart, 36, 32, drawHeart);
   canvasTexture(scene, TEX.hammer, 96, 80, drawHammer);
   canvasTexture(scene, TEX.flowerShock, 140, 140, drawFlowerShock);
+  canvasTexture(scene, TEX.cue, 18, 15, drawFacingCue);
   canvasTexture(scene, TEX.zzz, 16, 16, drawZzz);
   buildWeatherTextures(scene);
   layout.platforms.forEach((p, i) => {

@@ -9,7 +9,9 @@ import {
   BOO,
   CONTACT_WINDUP_MS,
   ENEMY_MOTION,
+  FACING_CUE,
   HEART_PROJECTILE,
+  HELD_WEAPONS,
   ENEMY_POINTS,
   GAMEPLAY_KEY_CODES,
   GRAVITY,
@@ -47,6 +49,7 @@ import {
   heroInput,
   heroMap,
   heroTag,
+  heldWeaponPose,
   isFinalTenSeconds,
   isFuseDanger,
   isInBlastRadius,
@@ -126,6 +129,20 @@ export interface PlayerSnapshot {
   /** True once idleMs reaches SLEEPY_IDLE_MS: attacks fizzle until movement/jump input wakes the player. */
   sleepy: boolean;
   weapon: string;
+  /** Body sprite flip (canonical right-facing art is flipped only when facing left). */
+  flipX: boolean;
+  /** Always-held weapon sprite state (independent image above the body, depth 21). */
+  heldVisible: boolean;
+  heldTexture: string;
+  heldX: number;
+  heldY: number;
+  heldDepth: number;
+  heldFlipX: boolean;
+  heldAngle: number;
+  heldAlpha: number;
+  /** Ground facing cue (hero-coloured chevron at the feet pointing along facing). */
+  facingCueX: number;
+  facingCueVisible: boolean;
 }
 
 export interface EnemySnapshot {
@@ -210,6 +227,10 @@ export interface BrawlSnapshot {
 interface PlayerState {
   id: PlayerId;
   sprite: Phaser.Physics.Arcade.Sprite;
+  /** Always-visible held weapon, drawn above the body (depth 21) and animated in place for attacks. */
+  held: Phaser.GameObjects.Image;
+  /** Hero-coloured blocky ground chevron at the feet pointing along facing (depth 14, hidden while dead). */
+  cue: Phaser.GameObjects.Image;
   plate: Phaser.GameObjects.Container;
   /** Blocky "Zzz" speech bubble shown above the nameplate while sleepy (hidden otherwise). */
   zzz: Phaser.GameObjects.Container;
@@ -225,6 +246,9 @@ interface PlayerState {
   attackCooldownMs: number;
   attackActiveMs: number;
   attackDir: Facing;
+  /** Remaining / total ms of the held-weapon attack animation (windup, strike, recovery). */
+  attackAnimMs: number;
+  attackAnimTotalMs: number;
   hitIds: Set<number>;
   /** Smooth extra height added to this player's nameplate when both nameplates would overlap. */
   plateLift: number;
@@ -334,7 +358,9 @@ const SEASON_ACCENT: Record<SeasonId, number> = {
 };
 
 const FONT = '"Press Start 2P", monospace';
-/** Depth bands: backdrop 0, weather back 2-3, platforms 5, weather front 12, ground enemies 15-16, Boo trail 19, players 20, Boo 22-23, attack FX / projectiles 24-26, bursts 30, chip 40, nameplates 44, Zzz bubble 45, floating text 46, telegraph 60, intro banner 75. */
+/** Depth bands: backdrop 0, weather back 2-3, platforms 5, weather front 12, facing cue 14, ground enemies 15-16, Boo trail 19, players 20, held weapons 21, Boo 22-23, attack FX / projectiles 24-26, bursts 30, chip 40, nameplates 44, Zzz bubble 45, floating text 46, telegraph 60, intro banner 75. */
+const HELD_DEPTH = 21;
+const CUE_DEPTH = 14;
 const NAME_DEPTH = 44;
 const ZZZ_DEPTH = 45;
 const WARN_DEPTH = 60;
@@ -705,9 +731,16 @@ export class BrawlScene extends Phaser.Scene {
     return id === 'peach' ? TEX.peach : TEX.daisy;
   }
 
+  private weaponTexFor(id: PlayerId): string {
+    if (id === 'mario') return TEX.sword;
+    if (id === 'luigi') return TEX.glove;
+    return id === 'peach' ? TEX.wand : TEX.hammer;
+  }
+
   private makePlayer(id: PlayerId): PlayerState {
     // Spawn/respawn follows the keyboard side (left-side hero = left spawn), not the character.
     const spawn = playerSpawn(this.cfg.leftHero, id);
+    const facing: Facing = this.heroSide[id] === 'left' ? 1 : -1;
     const sprite = this.playerGroup.create(spawn.x, spawn.y, this.spriteKeyFor(id)) as Phaser.Physics.Arcade.Sprite;
     sprite.setOrigin(0.5, 1).setDepth(20);
     const scale = PLAYER.spriteH / sprite.height;
@@ -719,6 +752,12 @@ export class BrawlScene extends Phaser.Scene {
     body.setSize(bw, bh, false);
     body.setOffset((sprite.width - bw) / 2, sprite.height - bh);
     sprite.setCollideWorldBounds(true);
+    sprite.setFlipX(facing < 0);
+
+    // Always-held weapon (one per hero, reused for the attack animation — never a second floating copy).
+    const held = this.add.image(spawn.x, spawn.y, this.weaponTexFor(id)).setDepth(HELD_DEPTH);
+    // Ground facing cue: hero-coloured chevron just ahead of the feet, mirrored with facing.
+    const cue = this.add.image(spawn.x, spawn.y, TEX.cue).setDepth(CUE_DEPTH).setTint(NAME[id].border);
 
     // Place the nameplate right away so it never sits at (0, 0) before the first updateVisuals() tick
     // (e.g. when the round boots already paused).
@@ -726,12 +765,14 @@ export class BrawlScene extends Phaser.Scene {
     plate.setPosition(spawn.x, spawn.y - PLAYER.bodyH - 56);
     const zzz = this.makeZzzBubble();
 
-    return {
+    const player: PlayerState = {
       id,
       sprite,
+      held,
+      cue,
       plate,
       zzz,
-      facing: this.heroSide[id] === 'left' ? 1 : -1,
+      facing,
       hp: PLAYER.maxHp,
       alive: true,
       respawnMs: 0,
@@ -743,6 +784,8 @@ export class BrawlScene extends Phaser.Scene {
       attackCooldownMs: 0,
       attackActiveMs: 0,
       attackDir: 1,
+      attackAnimMs: 0,
+      attackAnimTotalMs: 1,
       hitIds: new Set<number>(),
       plateLift: 0,
       idleMs: 0,
@@ -750,6 +793,33 @@ export class BrawlScene extends Phaser.Scene {
       wakeFlashMs: 0,
       zzzMs: 0,
     };
+    this.applyHeldPose(player, 0, false);
+    return player;
+  }
+
+  /** Positions the held weapon (rest/attack/sleepy/sway pose) and the ground facing cue from live state. */
+  private applyHeldPose(p: PlayerState, timeMs: number, sleepy: boolean): void {
+    const body = p.sprite.body as Body;
+    const grounded = body.blocked.down || body.touching.down;
+    // Hitbox-active swings stay locked to attackDir; afterwards the pose follows facing (body flip stays in sync).
+    const dir: Facing = p.attackActiveMs > 0 ? p.attackDir : p.facing;
+    const attacking = p.attackAnimMs > 0 && p.attackAnimTotalMs > 0;
+    const pose = heldWeaponPose(p.id, dir, {
+      attackPhase: attacking ? 1 - p.attackAnimMs / p.attackAnimTotalMs : null,
+      timeMs,
+      speed: Math.abs(body.velocity.x),
+      grounded,
+      vy: body.velocity.y,
+      sleepy,
+    });
+    p.held
+      .setPosition(Math.round(p.sprite.x + pose.x), Math.round(p.sprite.y + pose.y))
+      .setAngle(pose.angleDeg)
+      .setFlipX(pose.flipX)
+      .setScale(pose.scale);
+    p.cue
+      .setPosition(Math.round(p.sprite.x + p.facing * FACING_CUE.offsetX), Math.round(p.sprite.y + FACING_CUE.offsetY))
+      .setFlipX(p.facing < 0);
   }
 
   /** Blocky grey-blue "Zzz" bubble shown above the nameplate while a player is sleepy. */
@@ -1169,6 +1239,7 @@ export class BrawlScene extends Phaser.Scene {
       p.hurtLockMs = Math.max(0, p.hurtLockMs - dt);
       p.attackCooldownMs = Math.max(0, p.attackCooldownMs - dt);
       p.attackActiveMs = Math.max(0, p.attackActiveMs - dt);
+      p.attackAnimMs = Math.max(0, p.attackAnimMs - dt);
       p.fizzleMs = Math.max(0, p.fizzleMs - dt);
       p.wakeFlashMs = Math.max(0, p.wakeFlashMs - dt);
 
@@ -1241,8 +1312,9 @@ export class BrawlScene extends Phaser.Scene {
     if (p.fizzleMs > 0) return;
     p.fizzleMs = SLEEPY_HINT_MS;
     const dir = p.facing;
-    const cx = Math.round(p.sprite.x + dir * 28);
-    const cy = Math.round(p.sprite.y - 62);
+    // Fizzle puff comes off the (drooped) held weapon rather than empty air.
+    const cx = Math.round(p.held.x);
+    const cy = Math.round(p.held.y);
     const puff = this.add.image(cx, cy, TEX.soft).setDepth(25).setTint(0xb7c1d4).setAlpha(0.9).setScale(0.7);
     this.tweens.add({ targets: puff, scale: 1.7, alpha: 0, x: cx + dir * 14, duration: 240, ease: 'Cubic.easeOut', onComplete: () => puff.destroy() });
     this.burst(cx, cy, 6, [0xc9d2e4, 0x9aa6bd, 0xffffff], { speedMin: 25, speedMax: 85, lifespanMin: 160, lifespanMax: 320, gravity: -80, sizeStart: 1.1 });
@@ -1255,6 +1327,8 @@ export class BrawlScene extends Phaser.Scene {
     const spec = WEAPONS[p.id];
     p.attackCooldownMs = spec.cooldownMs;
     p.attackActiveMs = spec.activeMs;
+    p.attackAnimMs = HELD_WEAPONS[p.id].attackAnimMs;
+    p.attackAnimTotalMs = HELD_WEAPONS[p.id].attackAnimMs;
     p.attackDir = p.facing;
     p.hitIds.clear();
     switch (p.id) {
@@ -1263,7 +1337,7 @@ export class BrawlScene extends Phaser.Scene {
         this.sfx.slash();
         break;
       case 'luigi':
-        this.spawnGlovePunch(p, spec);
+        this.spawnGlovePunch(p);
         this.sfx.whoosh();
         break;
       case 'peach':
@@ -1294,23 +1368,19 @@ export class BrawlScene extends Phaser.Scene {
     const dir = p.attackDir;
     const bx = p.sprite.x;
     const by = p.sprite.y;
-    // blocky arc slash
+    // The held sword itself swings via applyHeldPose(); this only adds the arc and whoosh streak.
     const slash = this.add.image(bx + dir * 40, by - 64, TEX.slash).setDepth(25).setFlipX(dir < 0);
     slash.setAlpha(1).setScale(0.8).setAngle(-32 * dir);
     this.tweens.add({ targets: slash, scale: 1.22, angle: 16 * dir, duration: 250, ease: 'Cubic.easeOut', onComplete: () => slash.destroy() });
     this.tweens.add({ targets: slash, alpha: 0, delay: 130, duration: 130, ease: 'Cubic.easeIn' });
-    // swinging sword
-    const sword = this.add.image(bx + dir * 8, by - 60, TEX.sword).setOrigin(0.1, 0.5).setDepth(26);
-    sword.setAngle(-100);
-    this.tweens.add({ targets: sword, angle: dir > 0 ? 52 : -232, duration: 150, ease: 'Cubic.easeOut', onComplete: () => sword.destroy() });
-    this.tweens.add({ targets: sword, alpha: 0, delay: 110, duration: 80 });
     // little whoosh streak at the front
     const spark = this.add.image(bx + dir * (spec.reach - 20), by - 64, TEX.px).setDepth(25).setTint(0xd8f6ff).setAlpha(0.7);
     spark.setDisplaySize(10, 64).setAngle(18 * dir);
     this.tweens.add({ targets: spark, alpha: 0, scaleX: 2, x: spark.x + dir * 14, duration: 150, onComplete: () => spark.destroy() });
   }
 
-  private spawnGlovePunch(p: PlayerState, spec: WeaponSpec): void {
+  /** Luigi's worn glove thrusts forward via applyHeldPose(); this only adds the shockwave and streak. */
+  private spawnGlovePunch(p: PlayerState): void {
     const dir = p.attackDir;
     const bx = p.sprite.x;
     const by = p.sprite.y;
@@ -1318,43 +1388,19 @@ export class BrawlScene extends Phaser.Scene {
     const shock = this.add.image(bx + dir * 58, by - 62, TEX.shock).setDepth(24).setFlipX(dir < 0);
     shock.setScale(0.45).setAlpha(1);
     this.tweens.add({ targets: shock, scale: 1.15, alpha: 0, x: shock.x + dir * 18, duration: 300, ease: 'Cubic.easeOut', onComplete: () => shock.destroy() });
-    // blue power glove thrusting forward
-    const glove = this.add.image(bx + dir * 20, by - 62, TEX.glove).setDepth(26).setFlipX(dir < 0);
-    glove.setScale(0.66).setAlpha(0.95);
-    this.tweens.add({
-      targets: glove,
-      x: bx + dir * (spec.reach - 22),
-      scale: 1.14,
-      duration: 120,
-      ease: 'Back.easeOut',
-      onComplete: () => {
-        this.tweens.add({ targets: glove, alpha: 0, scale: 1.26, y: glove.y - 8, duration: 130, ease: 'Cubic.easeIn', onComplete: () => glove.destroy() });
-      },
-    });
-    this.tweens.add({ targets: glove, angle: { from: -10 * dir, to: 6 * dir }, duration: 130, ease: 'Cubic.easeOut' });
+    const streak = this.add.image(bx + dir * 36, by - 60, TEX.px).setDepth(25).setTint(0x9fd0ff).setAlpha(0.75);
+    streak.setDisplaySize(10, 46).setAngle(90);
+    this.tweens.add({ targets: streak, alpha: 0, scaleX: 1.8, scaleY: 1.5, x: streak.x + dir * 30, duration: 140, onComplete: () => streak.destroy() });
   }
 
-  /** Peach raises her heart wand; the actual Heart projectile is spawned separately by `spawnHeart`. */
+  /** Peach's held wand raises/waves via applyHeldPose(); this only adds the cast flash + sparkles. */
   private spawnWandCast(p: PlayerState): void {
     const dir = p.attackDir;
     const bx = p.sprite.x;
     const by = p.sprite.y;
-    const wand = this.add.image(bx + dir * 22, by - 66, TEX.wand).setDepth(26).setFlipX(dir < 0);
-    wand.setAngle(dir > 0 ? -30 : 30).setScale(0.9);
-    this.tweens.add({
-      targets: wand,
-      angle: dir > 0 ? 20 : -20,
-      x: bx + dir * 38,
-      scale: 1.06,
-      duration: 150,
-      ease: 'Back.easeOut',
-      onComplete: () => {
-        this.tweens.add({ targets: wand, alpha: 0, duration: 110, ease: 'Cubic.easeIn', onComplete: () => wand.destroy() });
-      },
-    });
-    const flash = this.add.image(bx + dir * 42, by - 68, TEX.soft).setDepth(25).setTint(0xffc2e2).setAlpha(0.95).setScale(0.5);
+    const flash = this.add.image(bx + dir * 46, by - 78, TEX.soft).setDepth(25).setTint(0xffc2e2).setAlpha(0.95).setScale(0.5);
     this.tweens.add({ targets: flash, scale: 1.25, alpha: 0, duration: 220, ease: 'Cubic.easeOut', onComplete: () => flash.destroy() });
-    this.burst(bx + dir * 38, by - 66, 5, [0xffb8dd, 0xffffff, 0xff86c2], { speedMin: 30, speedMax: 110, lifespanMin: 150, lifespanMax: 300, gravity: -60, sizeStart: 0.9 });
+    this.burst(bx + dir * 42, by - 74, 5, [0xffb8dd, 0xffffff, 0xff86c2], { speedMin: 30, speedMax: 110, lifespanMin: 150, lifespanMax: 300, gravity: -60, sizeStart: 0.9 });
   }
 
   /** Peach's Heart Wand projectile: straight, no gravity, hits the first active enemy once. */
@@ -1443,17 +1489,7 @@ export class BrawlScene extends Phaser.Scene {
       ease: 'Cubic.easeOut',
       onComplete: () => shock.destroy(),
     });
-    const hammer = this.add.image(bx + dir * 14, by - 56, TEX.hammer).setOrigin(0.5, 0.9).setDepth(26).setFlipX(dir < 0);
-    hammer.setAngle(dir > 0 ? -105 : 105).setScale(0.9);
-    this.tweens.add({
-      targets: hammer,
-      angle: dir > 0 ? 52 : -52,
-      duration: 150,
-      ease: 'Cubic.easeOut',
-      onComplete: () => {
-        this.tweens.add({ targets: hammer, alpha: 0, scale: 1.02, duration: 140, ease: 'Cubic.easeIn', onComplete: () => hammer.destroy() });
-      },
-    });
+    // The held hammer itself swings via applyHeldPose(); this only adds the petal shockwave, burst and dust.
     this.burst(bx + dir * (spec.reach - 24), by - 62, 8, [0xffffff, 0xffe066, 0xffb52e], { speedMin: 80, speedMax: 240, lifespanMin: 180, lifespanMax: 360, gravity: 420, sizeStart: 1.2 });
     const dust = this.add.image(bx + dir * (spec.reach - 40), by - 12, TEX.px).setDepth(24).setTint(0xffe6a8).setAlpha(0.85);
     dust.setDisplaySize(12, 40).setAngle(18 * dir);
@@ -1474,12 +1510,15 @@ export class BrawlScene extends Phaser.Scene {
     p.spawnInvulnMs = SPAWN_INVULN_MS;
     p.hurtLockMs = 0;
     p.attackActiveMs = 0;
+    p.attackAnimMs = 0;
     p.attackCooldownMs = 0;
     p.idleMs = 0;
     p.fizzleMs = 0;
     p.wakeFlashMs = 0;
     p.zzzMs = 0;
     p.facing = this.heroSide[p.id] === 'left' ? 1 : -1;
+    p.held.setVisible(true).setAlpha(1);
+    p.cue.setVisible(true);
     p.plate.setVisible(true);
     p.zzz.setVisible(false);
     this.burst(spawn.x, spawn.y - 56, 18, HERO_FX[p.id].respawn, { speedMin: 60, speedMax: 220, gravity: -120, lifespanMin: 300, lifespanMax: 600, sizeStart: 1.2 });
@@ -1652,6 +1691,7 @@ export class BrawlScene extends Phaser.Scene {
     p.invulnMs = PLAYER_IFRAMES_MS;
     p.hurtLockMs = PLAYER.hurtLockMs;
     p.attackActiveMs = 0;
+    p.attackAnimMs = 0;
     for (const e of this.enemies) e.contact[p.id] = 0;
     const dir = blastDirectionX(p.sprite.x, bombX);
     const body = p.sprite.body as Body;
@@ -1707,6 +1747,7 @@ export class BrawlScene extends Phaser.Scene {
     p.invulnMs = PLAYER_IFRAMES_MS;
     p.hurtLockMs = PLAYER.hurtLockMs;
     p.attackActiveMs = 0;
+    p.attackAnimMs = 0;
     const away: Facing = (Math.sign(p.sprite.x - enemy.sprite.x) || -p.facing) as Facing;
     const body = p.sprite.body as Body;
     body.setVelocity(away * PLAYER.hurtKnockbackX, PLAYER.hurtKnockbackY);
@@ -1725,6 +1766,7 @@ export class BrawlScene extends Phaser.Scene {
     p.spawnInvulnMs = 0;
     p.hurtLockMs = 0;
     p.attackActiveMs = 0;
+    p.attackAnimMs = 0;
     p.attackCooldownMs = 0;
     p.idleMs = 0;
     p.fizzleMs = 0;
@@ -1735,6 +1777,8 @@ export class BrawlScene extends Phaser.Scene {
     const x = p.sprite.x;
     const y = p.sprite.y;
     p.sprite.setVisible(false).setAlpha(1);
+    p.held.setVisible(false);
+    p.cue.setVisible(false);
     p.plate.setVisible(false);
     p.zzz.setVisible(false);
     for (const e of this.enemies) e.contact[p.id] = 0;
@@ -1960,12 +2004,15 @@ export class BrawlScene extends Phaser.Scene {
       const p = this.players[id]!;
       if (!p.alive) {
         p.zzz.setVisible(false);
+        p.held.setVisible(false);
+        p.cue.setVisible(false);
         continue;
       }
       const body = p.sprite.body as Body;
       const invuln = p.invulnMs > 0 || p.spawnInvulnMs > 0;
       p.sprite.setAlpha(invuln ? (Math.floor(t / 70) % 2 === 0 ? 0.35 : 1) : 1);
-      p.sprite.setFlipX(p.facing < 0);
+      const flipX = p.facing < 0;
+      p.sprite.setFlipX(flipX);
       const grounded = body.blocked.down || body.touching.down;
       const runTilt = grounded && Math.abs(body.velocity.x) > 20 ? Math.sin(t * 0.02) * 0.035 : 0;
       const airTilt = grounded ? 0 : Phaser.Math.Clamp(body.velocity.y / 6000, -0.06, 0.09);
@@ -1974,17 +2021,28 @@ export class BrawlScene extends Phaser.Scene {
       p.sprite.setRotation(runTilt + airTilt + (sleepy ? 0.085 : 0));
 
       const threatened = this.enemies.some((e) => e.state === 'active' && e.contact[id] > 0);
+      let tint: number | null = null;
       if (threatened) {
-        if (Math.floor(t / 90) % 2 === 0) p.sprite.setTint(0xffc2b0);
-        else p.sprite.clearTint();
+        if (Math.floor(t / 90) % 2 === 0) tint = 0xffc2b0;
       } else if (p.wakeFlashMs > 0) {
-        p.sprite.setTint(0xfff3b0);
+        tint = 0xfff3b0;
       } else if (sleepy) {
         // Cool grey-blue tint marks a sleeping player even before the Zzz bubble is read.
-        p.sprite.setTint(0xb9c6dc);
-      } else {
-        p.sprite.clearTint();
+        tint = 0xb9c6dc;
       }
+      if (tint === null) {
+        p.sprite.clearTint();
+        p.held.clearTint();
+      } else {
+        p.sprite.setTint(tint);
+        p.held.setTint(tint);
+      }
+
+      // Always-held weapon: one image per hero, drawn above the body (21), alpha-synced with the blinking
+      // sprite, visible while alive; it animates in place for attacks instead of spawning a second weapon.
+      this.applyHeldPose(p, t, sleepy);
+      p.held.setVisible(true).setAlpha(p.sprite.alpha);
+      p.cue.setVisible(true);
 
       // When both players stand together the plates would stack on each other: the right-side hero's
       // plate glides up 30 px so both names stay readable regardless of which heroes are playing.
@@ -2348,6 +2406,17 @@ export class BrawlScene extends Phaser.Scene {
         idleMs: Math.round(p.idleMs),
         sleepy: isSleepy(p.idleMs),
         weapon: WEAPONS[id].name,
+        flipX: p.sprite.flipX,
+        heldVisible: p.held.visible,
+        heldTexture: p.held.texture.key,
+        heldX: Math.round(p.held.x * 10) / 10,
+        heldY: Math.round(p.held.y * 10) / 10,
+        heldDepth: p.held.depth,
+        heldFlipX: p.held.flipX,
+        heldAngle: Math.round(p.held.angle * 10) / 10,
+        heldAlpha: Math.round(p.held.alpha * 100) / 100,
+        facingCueX: Math.round(p.cue.x * 10) / 10,
+        facingCueVisible: p.cue.visible,
       };
     }
     const maps = this.buildMaps();
@@ -2504,7 +2573,13 @@ export class BrawlScene extends Phaser.Scene {
     }
     this.removeAllProjectiles();
     this.removeAllEnemies();
-    for (const id of this.activeHeroes) this.players[id]?.zzz.destroy();
+    for (const id of this.activeHeroes) {
+      const p = this.players[id];
+      if (!p) continue;
+      p.zzz.destroy();
+      p.held.destroy();
+      p.cue.destroy();
+    }
     for (const p of this.weather) p.img.destroy();
     this.weather = [];
     for (const b of this.butterflies) b.img.destroy();
