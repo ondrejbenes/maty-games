@@ -1,6 +1,6 @@
 - 19 houses in a grid, with gardens and backyards, connected by roads; one contains a red mushroom, the others shiitake mushrooms.
 - 2 players, start in the middle.
-- 10 rounds; each round players have 10 seconds to pick a house and knock on it.
+- 10 rounds; each round players have 20 seconds to pick a house and knock on it.
 - Wrong house selected → random number of shiitake spawn out; players must fight.
 - Killing the red mushroom resets points to 0 for the player that killed it.
 - Camera angle is nearly top level.
@@ -70,7 +70,7 @@ controls: {
     prompt/glow is hidden for that player only. Knocking a cleared house instead gives the harmless `EMPTY!`
     puff and does **not** lock the player in (so they can still knock an uncleared house). Nothing in reach →
     harmless swat animation. Knocks never resolve a door by themselves: doors open together when **both**
-    players have knocked, or at the 10 s pick timeout (any player who knocked gets their door opened; if
+    players have knocked, or at the 20 s pick timeout (any player who knocked gets their door opened; if
     nobody knocked, no door opens at all — there is no auto-knock and no random pick).
   - **Fight / red phase:** swat with the hero's weapon. During a mixed red + wrong-door round, shiitake AND
     the red mushroom are both active and hit by swats (and shiitake contact still hurts); swats can hit the
@@ -78,8 +78,8 @@ controls: {
 
 ## Roster & HUD
 
-- HUD via `ctx.updateHud`: `timeLeftMs` = current phase clock (pick counts down from 10000, fight from
-  15000, red from 10000; intro shows the full 10000; knock/noKnock/fightEnd/redBonus/redWipe/ending show 0),
+- HUD via `ctx.updateHud`: `timeLeftMs` = current phase clock (pick counts down from 20000, fight from
+  15000, red from 10000; intro shows the full 20000; knock/noKnock/fightEnd/redBonus/redWipe/ending show 0),
   `score`/`hp`/`maxHp` keyed by all four heroes (inactive zero, active 5 max hearts). HUD pushes happen on
   every frame (the engine diffs DOM) and immediately on score/HP changes. When the second knock opens the
   doors early the pick countdown stops and the doors-open beat pushes `timeLeftMs: 0` (`00:00`).
@@ -148,7 +148,7 @@ controls: {
 | --- | --- | --- |
 | `HOUSE_COUNT` | 19 | houses 1..19 + 1 plaza = 20 lots |
 | `TOTAL_ROUNDS` | 10 | red found ends the match early |
-| `PICK_MS` | 10000 | pick-a-house timer per round |
+| `PICK_MS` | 20000 | pick-a-house timer per round |
 | `FIGHT_MS` | 15000 | fight cap; remaining shiitake burrow at 0 for 0 points |
 | `RED_MS` | 10000 | survive with the red mushroom alive |
 | `INTRO_MS` | 1300 | round intro banner, no timers tick |
@@ -208,7 +208,7 @@ houses a player actually knocked.
    `LITTLE HOUSES` / season tagline / `ROUND 1 / 10 · PICK A HOUSE!`). Every later round re-enters the same
    intro beat through `startRound()` with its own round number in the banner (`ROUND 2 / 10` … `ROUND 10 /
    10`) and with any leftover flash banner from the previous fight removed first.
-2. **pick (10 s):** heroes move and knock. Per-player pending knock state `knocks = { left, right }` (house
+2. **pick (20 s):** heroes move and knock. Per-player pending knock state `knocks = { left, right }` (house
    number or null) plus `knockOrder` (registration order) is reset every round. Near-door highlight:
    pulsing additive door glow + bouncing prompt chip `F: KNOCK!` (P1) or `Num 0: KNOCK!` (P2) for the
    nearest uncleared house in reach among **unlocked** living players (both unlocked in reach → the closer
@@ -375,7 +375,7 @@ interface LittleHousesDebugApi {
   - `input`: `{ held: string[], left: SideInput, right: SideInput }` (`{ up, down, left, right, action }`).
 - Booting/destroyed snapshot: `{ phase: 'booting' | 'destroyed', paused, ended, resolvedSeason, leftHero,
   rightHero, sides, roster }` (season and roster are resolved before Phaser finishes booting, so the initial
-  HUD already shows 0 points, 5/5 hearts and `00:10`).
+  HUD already shows 0 points, 5/5 hearts and `00:20`).
 
 ## Pause, lifecycle, fallback
 
@@ -461,8 +461,8 @@ removed.
   with WASD to house 7, pressed F → pending state (`P1 KNOCKED #7 · WAITING FOR P2!`, P1 badge, timer
   `00:08`/`00:06`, doors not open); P2 moved with arrows + Num 0 → `DOORS OPEN!` beat with HUD `00:00`
   then `FIGHT! · 2 SHIITAKE!`; one-knock-only run stayed pending past 5 s then opened into a fight at the
-  real 10 s timeout; zero-knock run (autumn) showed the `NO KNOCKS!` beat at `00:00` and returned to
-  round 2 intro (`00:10`); 0 console errors/warnings/404s.
+  real 20 s timeout; zero-knock run (autumn) showed the `NO KNOCKS!` beat at `00:00` and returned to
+  round 2 intro (`00:20`); 0 console errors/warnings/404s.
 
 Screenshots from this QA run live in `/tmp/opencode/b7-*.png` (dev: prompt, pending P1, locked P1 at
 another door, doors-open beat, dual 7-shiitake fight, same-door pending/open/fight, timeout waiting/open/

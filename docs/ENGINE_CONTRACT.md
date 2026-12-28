@@ -14,9 +14,9 @@ Daisy), swappable hero/keyboard sides and seasons.
   arena layouts, Boo Phantoms, the rare fused Bob-omb (defuse for points or flee its blast) and 1/2/5 min
   round lengths. Gameplay rules, constants and dev hook: `docs/PLATFORMER.md`.
 - **Little Houses** is a near-top-down 5×4 town with 19 numbered houses + central plaza, 10-round match
-  structure, and a 10 s pick / 15 s fight / 10 s red phase cycle. During pick each player may register at
+  structure, and a 20 s pick / 15 s fight / 10 s red phase cycle. During pick each player may register at
   most one **pending knock** on an uncleared door (they lock in); there is **no auto-knock** — doors open
-  together once both players have knocked (same or different houses) or at the 10 s timeout for any
+  together once both players have knocked (same or different houses) or at the 20 s timeout for any
   houses actually knocked, while a zero-knock timeout burns the round with a `NO KNOCKS!` beat (no house
   cleared, no spawns, no score change). Opened wrong houses each spawn their own 2–4 shiitake for the
   fight; if the red house opens, its 10 s red phase starts with the first knocker as finder (same-frame
