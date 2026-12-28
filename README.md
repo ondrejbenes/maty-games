@@ -40,7 +40,8 @@ npm run preview
 
 - Attacks hit only enemies in front of the hero (Peach's heart flies straight ahead, hits the first enemy it touches and disappears; it never hurts your partner). Hold attack to repeat on cooldown.
 - Knockback pushes enemies away, so walk forward while swinging to keep them in reach — or hang back as Peach and pelt them from range.
-- Mario and Luigi are the two photo-cutout heroes; Peach and Daisy are procedural Minecraft-style voxel sprites. All four have their own attack effects and nameplates.
+- Every living hero always visibly holds their weapon — idle, walking, jumping, sleepy or attacking — and a small hero-coloured ground chevron near their feet points the way they face. Attacks swing, thrust or cast with that held weapon itself; arcs, shockwaves and Peach's flying heart are extra effects.
+- Mario and Luigi are the two photo-cutout heroes (Mario's cutout is mirrored so he faces right like everyone else; Luigi's photographed glove is removed and his blue power glove is drawn in-game); Peach and Daisy are procedural Minecraft-style voxel sprites. All four have their own held weapon, attack effects and nameplates.
 
 ### Sleepy rule
 
@@ -94,7 +95,7 @@ Both players share one keyboard, split into fixed left and right sides. Each sid
 
 ### Art and audio
 
-- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M**, orange Luigi with the power glove and an **L**. Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look.
+- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Both cutouts face right canonically and flip when moving left. Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times (Mario sword, Luigi blue power glove, Peach heart wand, Daisy flower hammer) with a hero-coloured facing chevron near their feet.
 - Enemies (including Boo and the Bob-omb with its spinning wind-up key, fuse spark and blast ring), arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
 - Sound effects are synthesized in the browser (Web Audio) — including wand twinkle, hammer thud, sleepy fizzle, and the Bob-omb's ignite hiss, accelerating fuse beeps and explosion; there are no audio files. If audio is unavailable, the game still runs silently.
 
@@ -107,14 +108,14 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | `index.html`, `src/main.ts` | Page entry point; boots the engine |
 | `src/engine/` | Shell, shared types, config presets and roster/side helpers, results, registry, pure tests |
 | `src/ui/style.css` | Blocky lobby, HUD, pause and results styling |
-| `src/games/platformer/` | Block Bros. Brawl: rules, Phaser scene, procedural art (`art.ts`, `hero-art.ts`), synthesized SFX, unit tests |
+| `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, procedural art (`art.ts`, `hero-art.ts`), synthesized SFX, unit tests |
 | `public/sprites/` | Ready-to-use player sprites and their README |
 | `assets/` | Source photos and sprite-processing scripts |
 | `docs/ENGINE_CONTRACT.md` | Contract between engine shell and minigames |
 | `docs/PLATFORMER.md` | Gameplay internals for Block Bros. Brawl |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 110 tests (22 config + 6 registry + 82 platformer rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 116 tests (22 config + 6 registry + 88 platformer rules).
 
 ## Scripts
 
@@ -137,12 +138,12 @@ The engine contract in `docs/ENGINE_CONTRACT.md` is the full reference. In short
 
 ## Sprites (optional)
 
-Source photos and filenames match character identity:
+Source photos and filenames match character identity; both game sprites face right:
 
-- `assets/mario.jpg`: cyan figure, letter **M** -> `public/sprites/mario.png`
-- `assets/luigi.jpg`: orange figure with blue power glove, letter **L** -> `public/sprites/luigi.png`
+- `assets/mario.jpg`: cyan figure, letter **M** -> `public/sprites/mario.png` (460×768, cutout mirrored horizontally so it faces right; the M is drawn unmirrored)
+- `assets/luigi.jpg`: orange figure, letter **L** -> `public/sprites/luigi.png` (416×768; the photographed blue power glove is removed from the sprite — the source photo still contains it — and the game draws Luigi's glove)
 
-`public/sprites/README.md` documents sizes, cutout steps and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
+`public/sprites/README.md` documents sizes, cutout steps, glove removal/orientation checks and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
 
 ```sh
 python3 assets/processed/prepare_sprites.py
@@ -160,4 +161,4 @@ python3 assets/processed/verify_sprites.py
 - Boo Phantoms deliberately fly straight through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`) exist only under `npm run dev`; they are not installed in production builds.
 - If the Phaser vendor chunk itself fails to load once, a page reload may be needed before starting again; a failed game chunk is retried automatically.
-- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size.
+- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest).

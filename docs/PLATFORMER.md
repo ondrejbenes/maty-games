@@ -95,19 +95,23 @@ The attack key always fires the key-side hero's own weapon. Lobby controls cards
 ### Weapons & projectiles (all four heroes)
 
 `WEAPONS` in `rules.ts` is a `Record<PlayerId, WeaponSpec>` with `kind: 'melee' | 'projectile'`; the scene
-dispatches attack visuals by hero but damage, cooldown, reach, knockback and stagger all come from the data.
+animates each hero's always-held weapon by hero (see Always-held weapons & facing cues below) while damage,
+cooldown, reach, knockback and stagger all come from the data.
 
 - **Mario — Sword** (unchanged): fast melee, 300 ms cooldown, 140 ms active hitbox, 110 px reach, 1 damage,
-  light knockback/stagger (170 ms).
+  light knockback/stagger (170 ms). The held sword swings across the front + cyan slash arc and whoosh streak.
 - **Luigi — Power Glove** (unchanged): heavy melee, 600 ms cooldown, 180 ms active hitbox, 95 px reach,
-  2 damage, heavy knockback/stagger (340 ms).
-- **Daisy — Flower Hammer**: chunky overhead golden mallet with a white daisy + petal shockwave + ground dust.
+  2 damage, heavy knockback/stagger (340 ms). The worn drawn blue star gauntlet thrusts forward + blue shockwave
+  and streak.
+- **Daisy — Flower Hammer**: the held golden mallet (white daisy head on a green stem) swings overhead from
+  shoulder to front + petal shockwave and ground dust.
   650 ms cooldown, 190 ms active hitbox, 108 px reach, 2 damage, strongest knockback (480 / −320) and longest
   stagger (400 ms). Like every melee weapon the hitbox is one-sided in front of Daisy and each swing can hit
   each enemy at most once (`hitIds` per swing). Slightly lower DPS than sword/glove (≈3.08 vs ≈3.33 HP/s) is
   paid back by longer reach, bigger knockback and Boo stagger.
-- **Peach — Heart Wand (ranged)**: raises a heart-topped wand and fires a blocky pink Heart projectile straight
-  horizontally forward from chest height (`spawnOffsetY = 62`, `spawnOffsetX = 30` in front of body centre).
+- **Peach — Heart Wand (ranged)**: raises/waves her held heart-topped pink/gold wand and fires a blocky pink
+  Heart projectile straight horizontally forward from chest height (`spawnOffsetY = 62`, `spawnOffsetX = 30` in
+  front of body centre, i.e. right at the held wand's heart end).
   - Speed **620 px/s**, no gravity, lifetime **1100 ms** (≈682 px range), cooldown **420 ms**, 1 damage, light
     knockback/stagger (160 ms). Holding attack repeats on cooldown; waking up while the attack key is still
     held fires on the next frame if the cooldown is ready.
@@ -120,7 +124,8 @@ dispatches attack visuals by hero but damage, cooldown, reach, knockback and sta
     colour). There is **no friendly fire** — the projectile only tests active enemies, never the other hero —
     and because it is removed on hit it cannot double-hit alongside melee logic.
   - Visuals: `TEX.heart` blocky pink heart sprite (depth 25), pink/white sparkle trail emitter (depth 24),
-    impact poof ring + pink/white/yellow pixel burst, pink heart-topped wand cast animation and sparkle.
+    impact poof ring + pink/white/yellow pixel burst, and a pink flash + sparkle off the held wand while the
+    held wand itself raises/waves (no second wand image spawns).
 - All weapons hit enemies only **in front** of the attacker (melee `attackBox`, one-sided), each melee swing
   hits an enemy at most once, and there is no friendly fire. Melee weapons hit ground enemies and Boo; Peach's
   heart hits whatever active enemy its hitbox reaches (ground enemies, Boo).
@@ -129,6 +134,67 @@ dispatches attack visuals by hero but damage, cooldown, reach, knockback and sta
 - Balance: sword and glove both deal ≈3.33 HP/s, hammer ≈3.08 HP/s, Heart Wand ≈2.38 HP/s at range. Every enemy
   (Boo included) dies in under 3 s of focused melee hits and under 3.5 s of Heart Wand hits on every difficulty
   (`rules.test.ts`).
+
+### Always-held weapons & facing cues
+
+Every **living** hero visibly holds their weapon at all times — idle, walking, jumping, sleepy and before/after
+attacks — not only during attack FX. Each player has exactly one held-weapon image (the same `TEX.sword`,
+`TEX.glove`, `TEX.wand` or `TEX.hammer` texture the attacks used before), drawn **above the body at depth 21**
+(above players 20; below Boo 22, enemy HP pips 23, attack FX / projectiles 24–26, nameplates 44 and telegraphs
+60). Attacks animate that held image in place (swing / thrust / cast / smash) instead of spawning a second
+weapon from empty air; the arc, shockwave, flash, petal burst, dust and Peach's heart projectile remain as
+additional FX. Hitboxes, damage, cooldown, reach, knockback and projectile state come from `WEAPONS` unchanged.
+
+- **Pure mount/pose data (`rules.ts`):** `HELD_WEAPONS: Record<PlayerId, HeldWeaponSpec>` holds each weapon's
+  grip offset from its texture centre, rest grip position/angle/scale relative to the player's feet, attack
+  animation duration, sleepy droop, walk sway and idle phase. `heldWeaponPose(hero, dir, input)` (input
+  `{ attackPhase, timeMs, speed, grounded, vy, sleepy }`) returns `{ x, y, angleDeg, flipX, scale }` for the
+  weapon centre relative to the player's feet, and `FACING_CUE = { offsetX: 38, offsetY: -8 }` places the ground
+  chevron. Left-facing poses are the exact horizontal mirror of right-facing ones (`flipX: true`, negated angle
+  around the flipped texture centre, `x` negated), so the weapon always sits on the facing side.
+- **Rest poses (facing right; mirrored when facing left):**
+  - **Mario sword:** grip in the front hand, blade angled up/forward (`restAngleDeg −38`, scale 0.88, 80×20
+    texture) with pommel/guard/blade readable; bobs while walking, sways with steps and tilts with jump/fall
+    velocity; attack raises the blade overhead (windup −88°) then swings it down-forward to +28° (strike) and
+    recovers to rest.
+  - **Luigi power glove:** the drawn blue star-gauntlet (`TEX.glove`, 76×72) is already worn on the front hand
+    at rest (scale 0.64, slight forward tilt +8°), bulky and clearly blue; attack pulls the fist back then
+    thrusts it forward (grip 44 → 82 px) and grows it to scale 1.0 (strike −8°) + shockwave/streak.
+  - **Peach heart wand:** pink/gold heart-topped wand (`TEX.wand`, 36×44, scale 0.95) held upright/forward
+    (+10° tilt) beside the body with the heart tip clear of the face; idle gentle bob/sway; attack raises the
+    wand back (windup −20°) then waves it forward (strike +26°, scale 1.06) with a pink flash; the Heart
+    projectile spawns from the wand's side at chest height (unchanged `spawnProjectile` state).
+  - **Daisy flower hammer:** golden mallet with white daisy head and green stem (`TEX.hammer`, 96×80, scale
+    0.68) held at the side/front tilted forward (+26°) with handle and flower head visible; attack hoists it
+    back overhead (windup −96°, scale 0.82) then smashes it down-forward (strike +96°, scale 0.92) + flower
+    shockwave/burst/dust.
+- **Attack pose timeline:** the attack animation runs for `HELD_WEAPONS[id].attackAnimMs` (Mario 255, Luigi
+  327, Peach 273, Daisy 345 ms = `WEAPONS[id].activeMs / 0.55`, so the strike keyframe at **55 %** coincides with
+  the end of the hitbox window): rest (0 %) → windup (18 %, ease-in-out) → strike (55 %, ease-out) → recovery
+  to rest (100 %, ease-in-out). During the hitbox-active window (`attackActiveMs > 0`) the held weapon is locked
+  to `attackDir` and the body cannot flip; after the hitbox ends the pose follows `facing`, so the body flip and
+  weapon side stay in sync during recovery and the weapon returns to the rest side. `attackPhase` is clamped to
+  `[0, 1]` (non-finite → rest); phase 0 and phase 1 are both the rest pose, so after an attack the weapon is back
+  at rest by the time the swing ends.
+- **Facing orientation:** all four heroes' base sprites are **canonically right-facing** — `mario.png` (cyan M)
+  faces right, `luigi.png` (orange L, no photographed glove) faces right, and the procedural Peach/Daisy figures
+  face right — so `p.sprite.setFlipX(p.facing < 0)` is the only body flip in the scene and is correct uniformly
+  (no per-hero flip hacks). Facing changes follow net movement input (not while hurt-locked or while a melee
+  hitbox / cast is active), before any same-frame attack starts; `attackDir` is captured from `facing` at attack
+  start. Idle keeps the last facing.
+- **Facing cue:** a blocky, hero-coloured (`MARIO` red, `LUIGI` green, `PEACH` pink, `DAISY` amber) ground
+  chevron (`TEX.cue`, 18×15 px right-pointing `>`) sits just ahead of the feet (`x ± 38 px`, 8 px above the
+  feet/ground top, `setFlipX(facing < 0)`), always visible while alive, hidden while dead/respawning. It draws
+  at **depth 14** — above platforms (5) and weather front particles (12), below ground enemies (15) and players
+  (20) — so it never hides enemies, weapons, nameplates or telegraphs and stays readable on spring/summer/
+  autumn/winter ground (dark ink outline + bright fill).
+- **States:** while dead (`!alive`) the held weapon, cue, nameplate and `Zzz` bubble are hidden; respawn restores
+  them at the side spawn. During invulnerability blinking the held weapon's alpha is synced every frame to the
+  body sprite (`0.35` / `1`). Threat/wake/sleepy tints apply to both body and held weapon. While sleepy the
+  weapon droops forward (Mario +50°, Luigi +28°, Peach +46°, Daisy +24°) and lowers 5 px but stays visible; the
+  fizzle puff + `"MOVE TO WAKE!"` hint use the held weapon's position and no attack animation starts. Taking
+  contact/blast damage cancels the attack animation back to rest; pausing freezes the held pose and cue with the
+  rest of the scene; Play Again creates fresh held/ cue images and `destroy()` removes them.
 
 ### Sleepy anti-camping rule (`SLEEPY_IDLE_MS = 2500`, `INTRO_BANNER_MS = 1500`)
 
@@ -174,7 +240,8 @@ Standing still and holding attack must not farm enemies forever, so every living
 - Feedback: a blocky grey-blue **`Zzz` bubble** floats above the nameplate band (depth 45, above nameplates 44,
   below floating text 46 and telegraphs 60; positioned at `body.top − 130`, clamped on screen, bob + pulse),
   drifting blocky `z` particles rise from it every ~680 ms, the sprite gets a cool grey-blue tint and a slight
-  sleepy forward droop on top of the normal run/air tilt, and attack fizzles show a grey puff + the
+  sleepy forward droop on top of the normal run/air tilt, the held weapon droops forward but stays visible
+  (see Always-held weapons & facing cues), and attack fizzles show a grey puff at the held weapon + the
   `"MOVE TO WAKE!"` floating hint. While sleepy a player can still move, jump, be knocked back, take contact
   damage and respawn normally.
 - HUD/nameplate layout stays readable: the `Zzz` bubble sits above the nameplate (which may glide up 30 px on
@@ -239,18 +306,19 @@ is created, so **Play Again with RANDOM re-rolls** while a fixed season always s
   and the round clock, and resumes without a jump. Sleepy timers, projectiles and Zzz tweens freeze with pause
   too (all driven by scene update / Phaser tweens).
 - Depth layering keeps readability strong in every theme: backdrop 0, weather back 2–3, platforms 5, blast
-  scorch decal 6, weather front 12, ground enemies (turtle, shiitake, Bob-omb) 15, HP pips 16, Bob-omb key
-  glow 16 / red-white body pulse 16 / key 17 / fuse spark 23, Boo's trail 19, players 20, Boo 22, Boo HP pips
-  23, attack effects and projectiles 24–26, burst particles 30, season chip 40, nameplates 44, `Zzz`
-  bubble/particles 45, floating text 46, telegraphs 60 (contact windups + Bob-omb fuse bar / danger ring /
-  `!` bubble), explosion flash/ring/boom 63–65, intro banner 75. Front-layer particles stay below ~0.6 alpha
+  scorch decal 6, weather front 12, facing cue 14, ground enemies (turtle, shiitake, Bob-omb) 15, HP pips 16,
+  Bob-omb key glow 16 / red-white body pulse 16 / key 17 / fuse spark 23, Boo's trail 19, players 20, held
+  weapons 21, Boo 22, Boo HP pips 23, attack effects and projectiles 24–26, burst particles 30, season chip 40,
+  nameplates 44, `Zzz` bubble/particles 45, floating text 46, telegraphs 60 (contact windups + Bob-omb fuse bar /
+  danger ring / `!` bubble), explosion flash/ring/boom 63–65, intro banner 75. Front-layer particles stay below ~0.6 alpha
   and never sit over HUD, characters, attack effects or telegraphs (the HUD is outside the canvas anyway).
   Bob-omb fuse UI shares the depth-60 layer with contact telegraphs, but a Bob-omb never has a contact
   telegraph, so the two never clash; its danger ring (170 px radius) and warning bubble sit above players,
   nameplates and the `Zzz` bubble so the "back away!" cue can never be hidden.
-- **Boo visibility:** Boo's sprite is drawn at depth 22 — in front of both player sprites (20) so its face, hit
-  flash and shy "hands-over-face" pose (and its pink blush/fangs) stay clearly visible while it is latched onto
-  a player and while it backs away — but still below attack effects and projectiles (24–26), the season chip
+- **Boo visibility:** Boo's sprite is drawn at depth 22 — in front of both player sprites (20) and their held
+  weapons (21) so its face, hit flash and shy "hands-over-face" pose (and its pink blush/fangs) stay clearly
+  visible while it is latched onto a player and while it backs away — but still below attack effects and
+  projectiles (24–26), the season chip
   (40), nameplates (44), the `Zzz` bubble (45), floating text (46) and the telegraph (60). A latched Boo
   overlaps only the player's head band (body centre ≈ 502, body spans y 475..529): the player's torso, legs and
   chest emblem stay visible, the player's nameplate stays on top of Boo, and Boo's telegraph bubble/bar are
@@ -317,23 +385,27 @@ generated at runtime on canvases, one backdrop per `(season, layout)` pair and o
   winter snow cap with lumps and icicles.
 - Enemies, weapons and FX: turtle, shiitake, Boo + shy Boo, **Bob-omb** (`TEX.bobomb` 120×110 voxel cube with
   fuse rope, plus separate `TEX.bobombKey` cyan wind-up key, additive `TEX.bombGlow` pulse mask, `TEX.boom`
-  blocky explosion burst, `TEX.boomRing` dashed ring at exactly 170 px radius, `TEX.scorch` floor decal), sword,
-  slash arc, blue star-emblemed power glove,
-  shockwave, **heart wand + blocky pink heart projectile**, **golden flower hammer (white daisy on a green
-  stem) + petal/flower shockwave**, grey fizzle/Zzz bits, pixel particle, soft glow, and the seven weather
-  sprites.
+  blocky explosion burst, `TEX.boomRing` dashed ring at exactly 170 px radius, `TEX.scorch` floor decal), sword
+  (`TEX.sword` 80×20, held + swung), slash arc, blue star-emblemed power glove (`TEX.glove` 76×72, worn at rest
+  and thrust on attack), shockwave, **heart wand (`TEX.wand` 36×44) + blocky pink heart projectile**,
+  **golden flower hammer (`TEX.hammer` 96×80, white daisy on a green stem) + petal/flower shockwave**, the
+  hero-facing ground chevron (`TEX.cue` 18×15, tinted per hero), grey fizzle/Zzz bits, pixel particle, soft
+  glow, and the seven weather sprites.
 - **Peach & Daisy (`hero-art.ts`)** are procedural Minecraft-style voxel figures on a 20×32 grid at 4 px cells
   (80×128 canvas, displayed 124 px tall to match the Mario/Luigi photo figures' height). Peach: pink blocky
   gown with lighter/darker pink shading, long blonde hair with highlights, gold three-point crown with a blue
   jewel, blue eyes, blush, white gloves, gold/blue chest brooch, pink shoes. Daisy: orange/amber shorter dress
   with a big white daisy (yellow centre, green leaves) on the skirt and white hem, brown bob hair, gold crown
-  with white petals + teal jewel, teal eyes, white gloves, skin-tone legs, orange shoes. Both face the camera
-  with dark outlines; the scene flips them horizontally for facing and reuses the normal run/air tilt, attack
-  poses and tint/sleepy effects.
-- The `public/sprites/mario.png` and `public/sprites/luigi.png` photo figures (source identity unchanged:
-  cyan M figure = Mario, orange L figure with blue power glove = Luigi) are loaded once in `preload()` from
-  `/sprites/mario.png` and `/sprites/luigi.png` and drawn 124 px tall with blocky in-world nameplates
-  (`MARIO` red, `LUIGI` green, `PEACH` pink, `DAISY` amber, plus `P1`/`P2` badge) floating above their heads.
+  with white petals + teal jewel, teal eyes, white gloves, skin-tone legs, orange shoes. Both are canonically
+  right-facing with dark outlines; the scene flips them horizontally (`flipX = facing < 0`) for facing and
+  reuses the normal run/air tilt and tint/sleepy effects, while their held wand/hammer is a separate image
+  drawn at the front hand.
+- The `public/sprites/mario.png` and `public/sprites/luigi.png` photo figures (source identity: cyan M figure =
+  Mario, orange L figure = Luigi; both regenerated canonically **right-facing**, and the photographed glove was
+  removed from `luigi.png` so Luigi's only blue glove is the drawn held power gauntlet) are loaded once in
+  `preload()` from `/sprites/mario.png` and `/sprites/luigi.png` and drawn 124 px tall with blocky in-world
+  nameplates (`MARIO` red, `LUIGI` green, `PEACH` pink, `DAISY` amber, plus `P1`/`P2` badge) floating above
+  their heads.
 
 ## Movement & jump physics
 
@@ -441,7 +513,7 @@ All tuning lives in `BOBOMB` / `ENEMY_MOTION.bobomb` / `CONTACT_DAMAGE.bobomb` /
 - **Fuse visuals:** the body gets an additive red → white-hot blocky pulse (`TEX.bombGlow`, depth 16) whose
   blink period speeds up from 420 ms to 90 ms, plus white-hot `setTintFill` sprite flickers in the last ~22 %
   of the fuse; the cyan wind-up key spins from 2.4 to 20 rad/s with a pulsing additive cyan glow (key depth 17,
-  glow 16, above the ground sprite 15 / HP pips 16 and below players 20); a blocky fuse-spark emitter (depth 23)
+  glow 16, above the ground sprite 15 / HP pips 16 and below players 20 / held weapons 21); a blocky fuse-spark emitter (depth 23)
   spits white/yellow/orange pixels from the fuse tip. In the final **1500 ms** (`isFuseDanger`) the WARN layer
   (depth 60 — above players 20, Boo 22, projectiles 24–26, bursts 30, chip 40, nameplates 44, `Zzz` 45 and
   floating text 46, same layer as contact telegraphs which a Bob-omb never uses) draws a pulsing, blinking
@@ -593,7 +665,8 @@ still appears, but a full page reload may be needed before a new Start can boot.
 
 - `pause()` sets a flag and pauses the Phaser scene (`game.scene.pause('brawl')`), freezing updates (so the
   weather, intro tweens, enemy AI, Boo flight, projectiles, sleepy idle timers, Zzz tweens/particles,
-  timers and contact windups all stop — and a lit Bob-omb's fuse (`fuseLeftMs` / `fuseClockMs`), danger
+  held-weapon poses and ground facing cues, timers and contact windups all stop — and a lit Bob-omb's fuse
+  (`fuseLeftMs` / `fuseClockMs`), danger
   ring/blink/bob clocks, key spin, fuse beeps, spark emitter and explosion FX tweens all freeze too), physics,
   tweens and the round clock. Double calls are ignored. The
   wrapper only asks Phaser to pause/resume when the scene is in a valid state (`sys.isActive()` /
@@ -609,7 +682,7 @@ still appears, but a full page reload may be needed before a new Start can boot.
   pause listener, kills tweens/timers (so no pending Bob-omb blast, burst-emitter cleanup or `BOOM!`/scorch
   tween can fire after results/Quit/destroy), removes enemies (and Boo trail emitters, Bob-omb key images,
   glow masks and fuse-spark emitters; a fused Bob-omb is simply removed, never exploded), destroys all in-flight
-  projectiles (and their trail emitters) and Zzz bubbles, destroys weather sprites, destroys the Phaser game
+  projectiles (and their trail emitters), Zzz bubbles, held weapons and ground facing cues, destroys weather sprites, destroys the Phaser game
   with `game.destroy(true)`, removes Phaser's leaked visibility listener and restores the
   `window.onblur`/`window.onfocus` handlers it overwrote (see next bullet), closes the synthesized audio
   context, and deletes `window.__platformerDebug` when it belongs to this instance. Play Again starts a
@@ -655,7 +728,7 @@ drives the real code paths:
 
 | Method | Behavior |
 | --- | --- |
-| `snapshot()` | While live: `{ phase: 'playing' \| 'paused' \| 'ended', paused, ended, timeLeftMs, elapsedMs, score, hp, maxHp, players, projectiles, enemies, liveEnemies, initialSpawnDone, nextSpawnMs, blastRadius, bobomb: { fuseMs, blastRadius, playerBlastDamage, enemyBlastDamage, spawnChance, minElapsedMs, respawnGapMs, maxAlive, lastLeftElapsedMs }, resolvedSeason, layoutId, layoutName, leftHero, rightHero, activeHeroes, sides: { left, right }, heroControls, difficulty, durationSec, points: { turtle, mushroom, boo, bobomb } }`. `score`/`hp`/`maxHp` always have all four hero keys (inactive heroes are 0). `players` holds only the **two active heroes**, each `{ id, x, y, vx, vy, grounded, alive, hp, maxHp, score, facing, side, tag, depth, respawnMs, invulnMs, spawnInvulnMs, attacking, attackCooldownMs, idleMs, sleepy, weapon }`. `projectiles` lists Peach's in-flight hearts: `[{ id, owner, x, y, vx, vy, ageMs, dir, depth }]`. `enemies: [{ id, type, hp, maxHp, x, y, state, facing, flying, shyMs, depth, fuseLeftMs, contact: { mario, luigi, peach, daisy } }]`; `fuseLeftMs` is the remaining fuse in ms for an active Bob-omb and `null` for every other enemy, while a Bob-omb is still in its spawn puff, and once it is dying/removed. `blastRadius` mirrors `BOBOMB.blastRadius` (170); `bobomb.lastLeftElapsedMs` is the scene time (frozen by pause) when the previous Bob-omb was defused or exploded (`null` until one has left). `heroControls` has entries for the two active heroes only: `{ side, tag, move, jump, attack }`. `idleMs` stays 0 while `elapsedMs < INTRO_BANNER_MS` (intro grace); `sleepy` is `idleMs >= 2500` (first true ~4000 ms after scene start if never active). `elapsedMs` is scene time (freezes on pause) and can be used to check the grace/onset timing. Before the scene is ready (or after destroy) it returns `{ phase: 'booting' \| 'destroyed', paused, ended, resolvedSeason, layoutId, layoutName, leftHero, rightHero, sides }` — season/layout/roster are already resolved at round creation |
+| `snapshot()` | While live: `{ phase: 'playing' \| 'paused' \| 'ended', paused, ended, timeLeftMs, elapsedMs, score, hp, maxHp, players, projectiles, enemies, liveEnemies, initialSpawnDone, nextSpawnMs, blastRadius, bobomb: { fuseMs, blastRadius, playerBlastDamage, enemyBlastDamage, spawnChance, minElapsedMs, respawnGapMs, maxAlive, lastLeftElapsedMs }, resolvedSeason, layoutId, layoutName, leftHero, rightHero, activeHeroes, sides: { left, right }, heroControls, difficulty, durationSec, points: { turtle, mushroom, boo, bobomb } }`. `score`/`hp`/`maxHp` always have all four hero keys (inactive heroes are 0). `players` holds only the **two active heroes**, each `{ id, x, y, vx, vy, grounded, alive, hp, maxHp, score, facing, side, tag, depth, respawnMs, invulnMs, spawnInvulnMs, attacking, attackCooldownMs, idleMs, sleepy, weapon, flipX, heldVisible, heldTexture, heldX, heldY, heldDepth, heldFlipX, heldAngle, heldAlpha, facingCueX, facingCueVisible }`. Held-weapon QA fields mirror the live Phaser image: `flipX` is the body sprite's `flipX`, `heldVisible`/`heldTexture`/`heldX`/`heldY`/`heldDepth` (21)/`heldFlipX`/`heldAngle`/`heldAlpha` are the always-held weapon image, and `facingCueX`/`facingCueVisible` are the ground facing chevron's world x and visibility (hidden while dead). `projectiles` lists Peach's in-flight hearts: `[{ id, owner, x, y, vx, vy, ageMs, dir, depth }]`. `enemies: [{ id, type, hp, maxHp, x, y, state, facing, flying, shyMs, depth, fuseLeftMs, contact: { mario, luigi, peach, daisy } }]`; `fuseLeftMs` is the remaining fuse in ms for an active Bob-omb and `null` for every other enemy, while a Bob-omb is still in its spawn puff, and once it is dying/removed. `blastRadius` mirrors `BOBOMB.blastRadius` (170); `bobomb.lastLeftElapsedMs` is the scene time (frozen by pause) when the previous Bob-omb was defused or exploded (`null` until one has left). `heroControls` has entries for the two active heroes only: `{ side, tag, move, jump, attack }`. `idleMs` stays 0 while `elapsedMs < INTRO_BANNER_MS` (intro grace); `sleepy` is `idleMs >= 2500` (first true ~4000 ms after scene start if never active). `elapsedMs` is scene time (freezes on pause) and can be used to check the grace/onset timing. Before the scene is ready (or after destroy) it returns `{ phase: 'booting' \| 'destroyed', paused, ended, resolvedSeason, layoutId, layoutName, leftHero, rightHero, sides }` — season/layout/roster are already resolved at round creation |
 | `spawnEnemy(type, x?, y?)` | Spawns an immediately active enemy (no telegraph, bypasses the caps). For `'turtle'` / `'mushroom'` / `'bobomb'`: `x` defaults to 640, `y` is the surface (feet) or the layout surface under `x`. A debug-spawned `'bobomb'` starts active with its full 5000 ms fuse already lit (`fuseLeftMs = 5000`); it still counts toward the 6-enemy and 1-Bob-omb caps, so the natural spawner will not roll another Bob-omb while it lives. For `'boo'`: `(x, y)` is its flight position (body centre), default `(640, 280)`, clamped with `clampBooPosition` to x 56..1224 / y 182..560. Returns its numeric id. `depth` in the snapshot is the sprite's render depth (players 20, ground enemies 15, Boo 22, projectiles 25) so QA can assert layering. |
 | `damageEnemy(id, amount, byPlayer)` | Applies damage through the real hit/kill path (hit flash, Boo shy retreat, knockback, death, kill points to `byPlayer`, HUD). Returns `false` if the enemy is missing/not active or `byPlayer` is not one of the two active heroes. Killing a Bob-omb this way is a real defuse: `+50` to `byPlayer`, no explosion. |
 | `setEnemyFuse(id, ms)` | **QA only:** overwrites an active Bob-omb's remaining fuse with `clamp(round(ms), 0, 5000)` and restarts its beep timer (so `0` explodes on the next frame, `1500` jumps straight to the danger ring). Returns `false` for non-Bob-ombs, inactive/dying Bob-ombs, non-finite values, or once the round has ended. |
@@ -684,12 +757,12 @@ Killing the same Bob-omb with weapons before the fuse ends pays the killer `+50`
 
 | File | Role |
 | --- | --- |
-| `rules.ts` | Pure constants + helpers (no Phaser): arena, layouts (`LAYOUTS`, `pickLayout`, jump/reachability graph), physics, weapons for all four heroes (`WEAPONS`, `HEART_PROJECTILE`, `spawnProjectile`, `advanceProjectile`, `projectileRect`), sleepy rule (`SLEEPY_IDLE_MS`, `SLEEPY_HINT_MS`, `INTRO_BANNER_MS`, `hasActiveInput`, `advanceIdle`, `isSleepy`), enemy stats/difficulty table (turtle, shiitake, Boo, bobomb; `ENEMY_TYPES`, `ROTATION_TYPES`), Boo tuning + `booStepVelocity`/`booAimPoint`/`clampBooPosition`, Bob-omb tuning `BOBOMB` + `isInBlastRadius`, `advanceFuse`, `fuseProgress`, `isFuseDanger`, `fuseFlashPeriodMs`, `fuseFlashOn`, `fuseSpinRadPerSec`, `fuseBeepIntervalMs`, `pointsForKill`, `blastDirectionX`, `bobombSpawnEligible`, `pickSpawnType`, seasons (`SEASON_INFO`, `resolveSeason`, `roundIntro`, `stageChipLabel`), spawn rules (ground + air candidates, `pickEnemyType` rotation/cap, `pickSpawnType` rare Bob-omb roll), side spawns (`SIDE_SPAWNS`, `spawnXForHero`, `playerSpawn`), input sides (`SIDE_KEY_CODES`, `GAMEPLAY_KEY_CODES`, `sideInput`, `heroInput`, `heroTag`), contact windup, attack hitbox geometry, clock helpers, `heroMap`, `initialHud`. |
-| `rules.test.ts` | Vitest unit tests for every pure rule above (82 tests). |
+| `rules.ts` | Pure constants + helpers (no Phaser): arena, layouts (`LAYOUTS`, `pickLayout`, jump/reachability graph), physics, weapons for all four heroes (`WEAPONS`, `HEART_PROJECTILE`, `spawnProjectile`, `advanceProjectile`, `projectileRect`), always-held weapon mount data + pose helper (`HELD_WEAPONS`, `HeldWeaponSpec`, `HeldPoseInput`, `heldWeaponPose`, `FACING_CUE`), sleepy rule (`SLEEPY_IDLE_MS`, `SLEEPY_HINT_MS`, `INTRO_BANNER_MS`, `hasActiveInput`, `advanceIdle`, `isSleepy`), enemy stats/difficulty table (turtle, shiitake, Boo, bobomb; `ENEMY_TYPES`, `ROTATION_TYPES`), Boo tuning + `booStepVelocity`/`booAimPoint`/`clampBooPosition`, Bob-omb tuning `BOBOMB` + `isInBlastRadius`, `advanceFuse`, `fuseProgress`, `isFuseDanger`, `fuseFlashPeriodMs`, `fuseFlashOn`, `fuseSpinRadPerSec`, `fuseBeepIntervalMs`, `pointsForKill`, `blastDirectionX`, `bobombSpawnEligible`, `pickSpawnType`, seasons (`SEASON_INFO`, `resolveSeason`, `roundIntro`, `stageChipLabel`), spawn rules (ground + air candidates, `pickEnemyType` rotation/cap, `pickSpawnType` rare Bob-omb roll), side spawns (`SIDE_SPAWNS`, `spawnXForHero`, `playerSpawn`), input sides (`SIDE_KEY_CODES`, `GAMEPLAY_KEY_CODES`, `sideInput`, `heroInput`, `heroTag`), contact windup, attack hitbox geometry, clock helpers, `heroMap`, `initialHud`. |
+| `rules.test.ts` | Vitest unit tests for every pure rule above (88 tests, incl. held-weapon pose/mirroring/facing-cue tests). |
 | `hero-art.ts` | Procedural Peach & Daisy voxel figures (20×32 grid, palettes, `drawHeroArt`). |
-| `art.ts` | Runtime canvas textures: seasonal/layout backdrops, seasonal platform dressing, turtle, shiitake, Boo + shy Boo, Bob-omb + key + glow mask + explosion burst + blast ring + scorch decal, soft glow, sword, slash, glove, shockwave, Peach/Daisy hero textures, wand, heart, flower hammer, flower shockwave, Zzz particle, weather sprites. |
+| `art.ts` | Runtime canvas textures: seasonal/layout backdrops, seasonal platform dressing, turtle, shiitake, Boo + shy Boo, Bob-omb + key + glow mask + explosion burst + blast ring + scorch decal, soft glow, sword, slash, glove, shockwave, Peach/Daisy hero textures, wand, heart, flower hammer, flower shockwave, facing-cue chevron (`TEX.cue`), Zzz particle, weather sprites. |
 | `sfx.ts` | WebAudio synth, no files, fail-safe (incl. wand, hammer, fizzle, Boo appear/shy/pop, Bob-omb ignite/fuse beep/explosion). |
-| `scene.ts` | `BrawlScene` (Phaser.Scene): chosen layout/season world, backdrop + weather, intro banner + stage chip, input (capture-phase physical codes, modifier-chord guard), active-roster player creation, side-based spawns/respawns, per-hero attacks + projectile update, sleepy idle/fizzle/feedback, Boo flight/shy/depth, Bob-omb waddle/auto-fuse/fuse UI/defuse/blast, enemies, contact windups, visuals, debug methods. |
+| `scene.ts` | `BrawlScene` (Phaser.Scene): chosen layout/season world, backdrop + weather, intro banner + stage chip, input (capture-phase physical codes, modifier-chord guard), active-roster player creation, side-based spawns/respawns, always-held weapon + ground facing cue (`HELD_DEPTH = 21`, `CUE_DEPTH = 14`, `applyHeldPose`), per-hero attacks + projectile update, sleepy idle/fizzle/feedback, Boo flight/shy/depth, Bob-omb waddle/auto-fuse/fuse UI/defuse/blast, enemies, contact windups, visuals, debug methods. |
 | `index.ts` | `platformerGame` definition + `create(ctx)` wiring (resolves season + layout once per round, copies roster), Phaser 3.90 visibility-listener/global capture and cleanup, pause/resume/destroy, boot-failure fallback card, dev hook, lazy Phaser import. |
 | `docs/PLATFORMER.md` | This document. |
 
@@ -697,7 +770,7 @@ Killing the same Bob-omb with weapons before the fuse ends pays the killer `+50`
 
 ```sh
 npm run typecheck   # tsc --noEmit
-npm run test        # Vitest: 110 tests (22 engine config + 6 registry + 82 platformer rules)
+npm run test        # Vitest: 116 tests (22 engine config + 6 registry + 88 platformer rules)
 npm run build       # tsc --noEmit && vite build (no debug hook in the bundle)
 npm run dev         # Vite dev server on :5173
 ```
@@ -709,7 +782,9 @@ and Bob-omb (turtle HP strictly greatest, turtle contact < shiitake, Boo 1 heart
 50 pts highest / 2-3-4 HP, blast 2 hearts / 4 HP), the flying flag and motion tuning (Bob-omb 52 px/s, no
 hops), Boo bounds/aim/steering/shy rules, contact windup timing, attack hitbox geometry, all four
 weapon specs and balance (sword, glove, Heart Wand, Flower Hammer; melee Boo reach, hammer outranging glove),
-projectile spawn/advance/expiry/arena-exit/hitbox helpers (hits ground enemies and Boo at torso height, both
+always-held weapon pose helper (mounts/attack anim for all 4 heroes, rest weapon in front, exact left/right mirroring
+across all attack/sleepy/sway/air poses, strike reaches forward and clears the ground, rest return + phase clamps,
+sleepy droop, walk sway + air tilt, facing-cue offset), projectile spawn/advance/expiry/arena-exit/hitbox helpers (hits ground enemies and Boo at torso height, both
 facings), the sleepy helpers (`hasActiveInput` truth table incl. opposite-direction cancel, `advanceIdle`/`isSleepy` cap/resets/bad inputs/custom limit, A+D+attack exploit, `INTRO_BANNER_MS` grace/onset timing), the
 Bob-omb fuse helpers (`advanceFuse` countdown/cap/never-negative/explode-at-0/bad inputs, `fuseProgress`,
 `isFuseDanger` 1500 ms window, accelerating flash period / spin speed / beep interval monotonicity,

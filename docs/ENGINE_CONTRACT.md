@@ -7,10 +7,13 @@ through the `MinigameContext` passed to `create(ctx)`.
 **Implementation status (2026-12-27):** implemented. The platformer, **Block Bros. Brawl**, lives in
 `src/games/platformer/` (`index.ts`, `rules.ts`, `scene.ts`, `hero-art.ts`, `art.ts`, `sfx.ts`,
 `rules.test.ts`) and includes four heroes (Mario, Luigi, Peach, Daisy) with distinct weapons (melee and
-Peach's ranged Heart Wand projectile), the Sleepy anti-camping rule, seasons/weather, five arena layouts,
-Boo Phantoms, the rare fused Bob-omb (defuse for points or flee its blast) and swappable hero/keyboard
-sides. Gameplay rules, constants and the game's dev hook are documented in `docs/PLATFORMER.md`. This
-document remains the authority for the shell contract and the boundary between engine and minigames.
+Peach's ranged Heart Wand projectile), always-visible held weapons and ground facing cues, the Sleepy
+anti-camping rule, seasons/weather, five arena layouts, Boo Phantoms, the rare fused Bob-omb (defuse for
+points or flee its blast) and swappable hero/keyboard sides. All four hero sprites are canonically
+right-facing (Mario's photo cutout is mirrored before the M is drawn; Luigi's photographed power glove is
+removed from the sprite and drawn in-game). Gameplay rules, constants and the game's dev hook are
+documented in `docs/PLATFORMER.md`. This document remains the authority for the shell contract and the
+boundary between engine and minigames.
 
 ## Ownership
 
@@ -18,7 +21,7 @@ document remains the authority for the shell contract and the boundary between e
 | --- | --- | --- |
 | `src/games/<id>/**` | Game | Owns everything inside the 16:9 mount. Keep the game's exported `MinigameDefinition`. Pure rules/constants belong in `rules.ts`, not duplicated in the scene. |
 | `src/engine/**`, `src/ui/**`, `src/main.ts`, `index.html` | Engine | Do not edit for gameplay needs. If a real contract gap blocks a game, make the smallest change, update this document, and report it. |
-| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M), `assets/luigi.jpg` = orange figure with blue power glove (L); never swap them. Peach and Daisy are procedural voxel art (`src/games/platformer/hero-art.ts`), not photos. |
+| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach and Daisy are procedural right-facing voxel art (`src/games/platformer/hero-art.ts`), not photos. |
 | `assets/` | Source photos | Do not modify the source photos. Sprite scripts and previews live in `assets/processed/` (see `public/sprites/README.md`). |
 
 ## File map
@@ -35,12 +38,12 @@ src/engine/engine.ts           MinigameEngine: screens, lobby auto-swap roster, 
 src/engine/config.test.ts      pure tests for presets, 4-hero roster/auto-swap/side helpers, validators, formatTime, active-only winner/result (22 tests)
 src/engine/registry.test.ts    pure tests for registry rules + platformer 4-hero registration metadata (6 tests)
 src/games/platformer/index.ts  platformerGame definition + create(ctx) (resolves season + layout once per round, copies both heroes), pause/resume/destroy, boot-failure fallback, Phaser visibility-listener cleanup, dev hook, lazy Phaser import
-src/games/platformer/rules.ts  pure constants + helpers (layouts, seasons, physics, 4-hero weapons + Peach projectile helpers, Sleepy idle helper, enemies incl. Boo and Bob-omb + fuse/blast/rarity helpers, spawning, input sides, side spawns, windup, clock, HUD)
-src/games/platformer/scene.ts  BrawlScene (Phaser.Scene): world, seasonal weather, input (capture-phase codes, modifier-chord guard), active-roster players, projectiles, sleepy state, enemies (incl. Bob-omb waddle/fuse UI/defuse/blast), combat, visuals
-src/games/platformer/hero-art.ts procedural Peach & Daisy voxel figures (20×32 grid, palettes, drawHeroArt)
-src/games/platformer/art.ts    procedural canvas textures (backdrops per season/layout, enemies incl. Bob-omb/key/explosion/scorch, hero/weapon textures, weather, FX)
+src/games/platformer/rules.ts  pure constants + helpers (layouts, seasons, physics, 4-hero weapons + Peach projectile helpers, always-held weapon mounts/poses `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`, Sleepy idle helper, enemies incl. Boo and Bob-omb + fuse/blast/rarity helpers, spawning, input sides, side spawns, windup, clock, HUD)
+src/games/platformer/scene.ts  BrawlScene (Phaser.Scene): world, seasonal weather, input (capture-phase codes, modifier-chord guard), active-roster players with always-held weapons + facing cues, projectiles, sleepy state, enemies (incl. Bob-omb waddle/fuse UI/defuse/blast), combat, visuals
+src/games/platformer/hero-art.ts procedural right-facing Peach & Daisy voxel figures (20×32 grid, palettes, drawHeroArt)
+src/games/platformer/art.ts    procedural canvas textures (backdrops per season/layout, enemies incl. Bob-omb/key/explosion/scorch, hero/weapon textures, `TEX.cue` facing chevron, weather, FX)
 src/games/platformer/sfx.ts    WebAudio-synth SFX (incl. Bob-omb ignite/fuse beep/explosion)
-src/games/platformer/rules.test.ts pure gameplay rule tests (82 tests)
+src/games/platformer/rules.test.ts pure gameplay rule tests (88 tests)
 public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification)
 assets/                        source photos + assets/processed/ sprite scripts and previews
 docs/ENGINE_CONTRACT.md        this file
@@ -363,8 +366,8 @@ order and renders each game's `controls` card automatically.
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **110 tests** today —
-  22 config + 6 registry (engine 28) and 82 platformer rules (`rules.test.ts`). Pure gameplay helpers
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **116 tests** today —
+  22 config + 6 registry (engine 28) and 88 platformer rules (`rules.test.ts`). Pure gameplay helpers
   can be tested the same way. Because `registry.test.ts` imports the registered game definitions,
   every game `index.ts` must be Node-import-safe (no top-level `phaser`/DOM access).
 - In dev builds only (`npm run dev`), `window.__minigameDebug` implements `EngineDebugApi`:
@@ -388,16 +391,18 @@ order and renders each game's `controls` card automatically.
   `setTimeLeft`. `setPlayerHp(hero, 0)` only sets HP and pushes the HUD — it does not knock out, burst
   or respawn. Live snapshots include `leftHero`, `rightHero`, `activeHeroes`, `sides`, `heroControls`
   (active two only), `players` for the two active heroes (with `side`, `tag`, `idleMs`, `sleepy`,
-  `weapon`, `depth`; `idleMs` stays 0 during the 1500 ms intro grace, so a stationary hero sleeps at
-  ~4000 ms scene time), `projectiles` (Peach's in-flight hearts), `enemies` with `flying`/`shyMs`/
-  `depth`/`fuseLeftMs` (`null` unless lit and active), `blastRadius`, `bobomb { fuseMs, blastRadius,
+  `weapon`, `depth`, plus held-weapon/facing QA fields `flipX`, `heldVisible`, `heldTexture`, `heldX`,
+  `heldY`, `heldDepth`, `heldFlipX`, `heldAngle`, `heldAlpha`, `facingCueX`, `facingCueVisible`;
+  `idleMs` stays 0 during the 1500 ms intro grace, so a stationary hero sleeps at ~4000 ms scene
+  time), `projectiles` (Peach's in-flight hearts), `enemies` with `flying`/`shyMs`/`depth`/
+  `fuseLeftMs` (`null` unless lit and active), `blastRadius`, `bobomb { fuseMs, blastRadius,
   playerBlastDamage, enemyBlastDamage, spawnChance, minElapsedMs, respawnGapMs, maxAlive,
   lastLeftElapsedMs }`, `points { turtle, mushroom, boo, bobomb }`, `resolvedSeason`, `layoutId`,
-  `layoutName`, and all four hero keys in `score`/`hp`/`maxHp` (inactive heroes `0`). Boo renders at
-  depth 22 above players 20, below projectiles/nameplates 44/`Zzz` 45/telegraph 60; ground enemies
-  including Bob-ombs at 15. Booting/destroyed snapshots expose `resolvedSeason`, `layoutId`,
-  `layoutName`, `leftHero`, `rightHero`, `sides`. See `docs/PLATFORMER.md` for the full API and
-  snapshot shape.
+  `layoutName`, and all four hero keys in `score`/`hp`/`maxHp` (inactive heroes `0`). Depth bands:
+  ground facing cue 14, ground enemies including Bob-ombs 15, players 20, always-held weapons 21,
+  Boo 22, projectiles/attack FX 24–26, nameplates 44, `Zzz` 45, telegraph 60. Booting/destroyed
+  snapshots expose `resolvedSeason`, `layoutId`, `layoutName`, `leftHero`, `rightHero`, `sides`.
+  See `docs/PLATFORMER.md` for the full API and snapshot shape.
 - Neither debug hook is installed in production builds (`vite build`); keep new hooks dev-only,
   minimal, and cleaned up on destroy. `setEnemyFuse` and the other dev-hook identifiers are absent
   from the production bundle.
