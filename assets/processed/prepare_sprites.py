@@ -8,12 +8,14 @@ SOURCE MAPPING (source filenames are the character identity):
 Pipeline per sprite:
   1. Edge-connected flood fill of wall-like pixels (low chroma, not too dark) from the image
      border, so enclosed light details (eyes, torso prints) are never touched.
-  2. Optional protect polygons (forced foreground) and extra seed points (enclosed wall holes).
+  2. Optional protect polygons (forced foreground), extra seed points (enclosed wall holes)
+     and remove polygons (forced background; Luigi: photographed glove + tinted torso edge).
   3. Keep the main connected component only -> drops wall noise (nail, dust).
   4. Trim, scale (premultiplied LANCZOS) so total PNG height = 768 px with PAD px transparent
      padding on every side.
-  5. Draw a blocky pixel letter with dark outline on the upper chest.
-  6. Save RGBA PNG + self-checks + debug previews.
+  5. Optional horizontal mirror of the cutout (Mario) so canonical sprites face RIGHT.
+  6. Draw the blocky pixel letter unmirrored with dark outline on the upper chest.
+  7. Save RGBA PNG + self-checks + debug previews.
 """
 import sys
 from collections import deque
@@ -42,19 +44,33 @@ SPRITES = {
         # dark wall shadow under the hat's right brim corner is fg-coloured (dark) -> force background
         'force_bg': [[(838, 661), (856, 663), (856, 694), (842, 722), (834, 722), (834, 663)]],
         'seeds': [],                         # extra background seeds (source px)
+        'remove': [],                        # forced-background polygons (source px)
+        # canonical sprite faces RIGHT: mirror the cutout before drawing the unmirrored M
+        'mirror': True,
         'min_comp': 5000,
         'letter_grid': ['#...#', '##.##', '#.#.#', '#...#', '#...#', '#...#', '#...#'],
         'letter_cell': 16, 'letter_outline': 4,
-        'letter_xy': (216, 390),             # letter centre in final 768-tall sprite px
+        'letter_xy': (243, 390),             # letter centre in final 768-tall sprite px (mirrored chest)
     },
     'luigi': {
-        'src': 'assets/luigi.jpg',           # ORANGE figure (blue visor, blue power glove)
+        'src': 'assets/luigi.jpg',           # ORANGE figure (blue visor, photographed blue glove)
         'out': 'public/sprites/luigi.png',
         'letter': 'L',
         'bg_chroma': 48, 'bg_lum': 70,
         'protect': [],                       # forced-foreground polygons (source px)
         'force_bg': [],                      # forced-background polygons (source px)
+        # remove the photographed blue power glove (right of the body). Left edge sits a few px
+        # inside the glove's translucent purple bleed on the torso/hip; arm ends flat at y=924
+        # (sleeve cut) and body edge follows the torso/hip so no rim/emblem/wisps remain.
+        'remove': [[
+            (1196, 900), (1450, 900), (1450, 1600), (1200, 1600),
+            (1175, 1535), (1150, 1490), (1132, 1478), (1120, 1460),
+            (1120, 1345), (1106, 1340), (1106, 1290), (1112, 1275),
+            (1116, 1100), (1126, 1082), (1133, 1070), (1139, 1058),
+            (1139, 990), (1137, 985), (1137, 924), (1196, 924),
+        ]],
         'seeds': [],
+        'mirror': False,
         'min_comp': 5000,
         'letter_grid': ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
         'letter_cell': 16, 'letter_outline': 4,
@@ -165,6 +181,8 @@ def build_foreground(a, cfg):
     fg = ~bg
     if cfg['force_bg']:
         fg &= ~poly_mask(fg.shape, cfg['force_bg'])
+    if cfg.get('remove'):
+        fg &= ~poly_mask(fg.shape, cfg['remove'])
     # keep only sizeable components (main figure; drops nail/dust specks on wall)
     labels, sizes = components(fg)
     keep = [lab for lab, n in sizes.items() if n >= cfg['min_comp']]
@@ -255,6 +273,8 @@ def process(key, debug=True):
     canvas = np.zeros((H, W, 4), np.uint8)
     canvas[pad:pad + content_h, pad:pad + content_w, :3] = rgb_r
     canvas[pad:pad + content_h, pad:pad + content_w, 3] = (a_r * 255).round().astype(np.uint8)
+    if cfg.get('mirror'):
+        canvas = canvas[:, ::-1].copy()
     img = Image.fromarray(canvas, 'RGBA')
 
     # letter on upper chest

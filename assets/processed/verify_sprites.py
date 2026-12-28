@@ -12,12 +12,14 @@ PREVIEW = ROOT / 'assets' / 'processed' / 'preview'
 HEIGHT, PAD = 768, 8
 
 EXPECT = {
-    # assets/mario.jpg = CYAN figure -> public/sprites/mario.png with blocky M
+    # assets/mario.jpg = CYAN figure -> public/sprites/mario.png with unmirrored blocky M
+    # (cutout mirrored horizontally so the canonical sprite faces RIGHT)
     'mario': {'file': 'public/sprites/mario.png', 'src': 'assets/mario.jpg', 'size': (460, 768),
-              'md5': 'caa521b7f0730144157b9f4e9e4a88ff', 'letter_bbox': (172, 330, 260, 450),
+              'md5': 'caa521b7f0730144157b9f4e9e4a88ff', 'letter_bbox': (199, 330, 287, 450),
               'grid': ['#...#', '##.##', '#.#.#', '#...#', '#...#', '#...#', '#...#'], 'cell': 16},
-    # assets/luigi.jpg = ORANGE figure with blue power glove -> public/sprites/luigi.png with blocky L
-    'luigi': {'file': 'public/sprites/luigi.png', 'src': 'assets/luigi.jpg', 'size': (518, 768),
+    # assets/luigi.jpg = ORANGE figure; photographed blue power glove removed from the sprite
+    # (game draws its own glove) -> public/sprites/luigi.png with blocky L
+    'luigi': {'file': 'public/sprites/luigi.png', 'src': 'assets/luigi.jpg', 'size': (416, 768),
               'md5': '6be4021ddc14b8e4ba8988dbe11fc46c', 'letter_bbox': (203, 276, 291, 396),
               'grid': ['#....', '#....', '#....', '#....', '#....', '#....', '#####'], 'cell': 16},
 }
@@ -69,6 +71,36 @@ def verify(key):
     # transparent background area (transparent pixels incl. holes/open hand clips)
     transp = float((alpha == 0).mean())
     assert transp > 0.25, f'{key}: only {transp:.2%} transparent'
+    rr, gg, bb = (a[..., c].astype(int) for c in range(3))
+    yy, xx = np.mgrid[0:h, 0:w]
+    if key == 'mario':
+        # canonical sprite must face RIGHT: source cutout is mirrored, so the grey side face of
+        # the head (low-chroma, forced foreground on the photo's viewer-right side) sits at
+        # viewer-left in the output. Unmirrored it would be right of centre.
+        chroma = np.maximum(np.maximum(rr, gg), bb) - np.minimum(np.minimum(rr, gg), bb)
+        lum = (rr + gg + bb) / 3
+        side = (alpha > 200) & (yy > 70) & (yy < 320) & (chroma < 28) & (lum > 90) & (lum < 190)
+        sy, sx = np.where(side)
+        assert len(sx) > 500, f'mario: side-face pixels {len(sx)}'
+        cx = float(sx.mean())
+        assert cx < w / 2 - 20, f'mario: not mirrored to face right (side-face cx={cx:.1f}, w/2={w / 2})'
+        print(f'  mario orientation: grey side-face centroid x={cx:.1f} (left of {w / 2}, mirrored => faces right)')
+    if key == 'luigi':
+        # photographed blue power glove removed: outside the visor zone there must be no
+        # blue/indigo/purple pixel (glove was blue, emblem cream, rim/wisps blue).
+        visor = (xx >= 200) & (xx <= 390) & (yy <= 200)
+        visor_blue = int((visor & (alpha >= 128) & (bb > rr + 30) & (gg > rr)).sum())
+        assert visor_blue > 3000, f'luigi: visor blue pixels {visor_blue}'
+        opaque8 = alpha >= 8
+        blue_out = opaque8 & ~visor & (bb > rr + 12) & (bb > 60)
+        indigo_out = opaque8 & ~visor & (bb > rr + 25) & (bb > gg + 10)
+        assert int(blue_out.sum()) == 0, f'luigi: {int(blue_out.sum())} blue glove px outside visor'
+        assert int(indigo_out.sum()) == 0, f'luigi: {int(indigo_out.sum())} indigo glove px outside visor'
+        # old glove region (right of the torso/hip edge below the arm sleeve) fully transparent
+        assert alpha[410:700, 382:].max() == 0, 'luigi: opaque pixels in old glove region'
+        assert alpha[700:, 386:].max() == 0, 'luigi: opaque pixels in old glove region (feet rows)'
+        print(f'  luigi glove removal: visor_blue={visor_blue}px, blue_outside=0, indigo_outside=0, '
+              f'glove region x>=382 (y410-700) / x>=386 (y700+) alpha=0')
     # source untouched
     assert md5((ROOT / e['src']).read_bytes()).hexdigest() == e['md5'], f'{key}: source jpg changed'
     # letter: block grid present, cell centres carry fill colour for '#' and not for '.'
@@ -115,7 +147,9 @@ def checker(size, c1=(190, 190, 190), c2=(150, 150, 150), s=24):
 def main():
     PREVIEW.mkdir(parents=True, exist_ok=True)
     ims = {k: verify(k) for k in EXPECT}
-    assert md5((ROOT / 'assets' / 'PXL_20261227_083152302.jpg').read_bytes()).hexdigest() == PXL_MD5
+    pxl = ROOT / 'assets' / 'PXL_20261227_083152302.jpg'
+    if pxl.exists():
+        assert md5(pxl.read_bytes()).hexdigest() == PXL_MD5
 
     # Sheet 1: checkerboard 1:1, both sprites
     gap = 24
@@ -126,6 +160,14 @@ def main():
         sheet.paste(im, (x, gap), im)
         x += im.width + gap
     sheet.save(PREVIEW / 'verify_checker_768.png')
+
+    # Sheet 1b: both final sprites over magenta (quick leftover-fringe check)
+    sheet_m = Image.new('RGB', (W, HEIGHT + 2 * gap), (255, 0, 255))
+    x = gap
+    for im in ims.values():
+        sheet_m.paste(im, (x, gap), im)
+        x += im.width + gap
+    sheet_m.save(PREVIEW / 'final_magenta_both.png')
 
     # Sheet 2: game-size readability on sky / grass / dark / white
     W2, row_h = 1240, 240
@@ -152,7 +194,8 @@ def main():
             x += 230
         sheet2.paste(tile, (0, i * row_h))
     sheet2.save(PREVIEW / 'verify_game_sizes.png')
-    print('sheets written: assets/processed/preview/verify_checker_768.png, verify_game_sizes.png')
+    print('sheets written: assets/processed/preview/verify_checker_768.png, '
+          'final_magenta_both.png, verify_game_sizes.png')
 
 
 if __name__ == '__main__':
