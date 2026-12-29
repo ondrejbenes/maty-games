@@ -103,12 +103,29 @@ export function gameUsesRoundLength(game?: Pick<MinigameDefinition, 'usesRoundLe
   return game?.usesRoundLength !== false;
 }
 
-/** Results kicker: `ROUND COMPLETE · [<duration> · ]<difficulty> · <season>`. */
+/** Default true; a game opting out of seasons gets the lobby field and kicker season hidden. */
+export function gameUsesSeason(game?: Pick<MinigameDefinition, 'usesSeason'> | null): boolean {
+  return game?.usesSeason !== false;
+}
+
+/** Lobby difficulty options for the selected game, with per-game hint overrides applied over DIFFICULTY_OPTIONS. */
+export function buildDifficultyOptions(
+  game?: Pick<MinigameDefinition, 'difficultyHints'> | null,
+): { value: Difficulty; label: string; hint: string }[] {
+  return DIFFICULTY_OPTIONS.map((option) => ({
+    value: option.value,
+    label: option.label,
+    hint: game?.difficultyHints?.[option.value] ?? option.hint,
+  }));
+}
+
+/** Results kicker: `ROUND COMPLETE · [<duration> · ]<difficulty>[ · <season>]`. */
 export function buildResultsKicker(
   durationSec: DurationSec,
   difficulty: Difficulty,
   season: SeasonSetting,
   usesRoundLength = true,
+  usesSeason = true,
 ): string {
   const parts = ['ROUND COMPLETE'];
   if (usesRoundLength) {
@@ -117,8 +134,10 @@ export function buildResultsKicker(
   }
   const difficultyLabel = DIFFICULTY_OPTIONS.find((option) => option.value === difficulty)?.label;
   if (difficultyLabel) parts.push(difficultyLabel);
-  const seasonLabel = season === 'random' ? 'RANDOM SEASON' : getSeasonLabel(season);
-  if (seasonLabel) parts.push(seasonLabel);
+  if (usesSeason) {
+    const seasonLabel = season === 'random' ? 'RANDOM SEASON' : getSeasonLabel(season);
+    if (seasonLabel) parts.push(seasonLabel);
+  }
   return parts.join(' · ');
 }
 

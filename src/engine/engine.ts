@@ -1,14 +1,15 @@
 import {
   DEFAULT_CONFIG,
-  DIFFICULTY_OPTIONS,
   DURATION_OPTIONS,
   PLAYERS,
   SEASON_OPTIONS,
   SIDE_OPTIONS,
   buildControlsHint,
+  buildDifficultyOptions,
   buildResultsKicker,
   formatTime,
   gameUsesRoundLength,
+  gameUsesSeason,
   getControlRows,
   getGameSideKeys,
   getHeroForSide,
@@ -103,7 +104,7 @@ const TEMPLATE = /* html */ `
               <legend>DIFFICULTY</legend>
               <div class="opt-row opt-row-3" data-difficulties></div>
             </fieldset>
-            <fieldset class="opt-group">
+            <fieldset class="opt-group" data-season-group>
               <legend>SEASON</legend>
               <div class="opt-row opt-row-5" data-seasons></div>
             </fieldset>
@@ -258,6 +259,7 @@ export class MinigameEngine {
   private readonly gameDesc: HTMLElement;
   private readonly controls: HTMLElement;
   private readonly durationGroup: HTMLElement;
+  private readonly seasonGroup: HTMLElement;
   private readonly legendKeys: Record<ControlSide, HTMLElement>;
   private readonly heroHint: HTMLElement;
   private readonly lobbyError: HTMLElement;
@@ -296,6 +298,7 @@ export class MinigameEngine {
     this.gameDesc = this.q('[data-game-desc]');
     this.controls = this.q('[data-controls]');
     this.durationGroup = this.q('[data-duration-group]');
+    this.seasonGroup = this.q('[data-season-group]');
     this.legendKeys = {
       left: this.q('[data-legend="left"]'),
       right: this.q('[data-legend="right"]'),
@@ -419,13 +422,6 @@ export class MinigameEngine {
       durations.append(this.buildOption('mg-duration', String(option.value), option.label, option.hint, option.value === this.config.durationSec));
     }
 
-    const difficulties = this.q('[data-difficulties]');
-    for (const option of DIFFICULTY_OPTIONS) {
-      difficulties.append(
-        this.buildOption('mg-difficulty', option.value, option.label, option.hint, option.value === this.config.difficulty),
-      );
-    }
-
     const seasons = this.q('[data-seasons]');
     for (const option of SEASON_OPTIONS) {
       seasons.append(this.buildOption('mg-season', option.value, option.label, option.hint, option.value === this.config.season));
@@ -480,6 +476,15 @@ export class MinigameEngine {
     this.gameTitle.textContent = game.title;
     this.gameDesc.textContent = game.description;
     this.durationGroup.hidden = !gameUsesRoundLength(game);
+    this.seasonGroup.hidden = !gameUsesSeason(game);
+
+    const difficulties = this.q('[data-difficulties]');
+    difficulties.replaceChildren();
+    for (const option of buildDifficultyOptions(game)) {
+      difficulties.append(
+        this.buildOption('mg-difficulty', option.value, option.label, option.hint, option.value === this.config.difficulty),
+      );
+    }
 
     const sideKeys = getGameSideKeys(game.sideKeys);
     const actions: Record<ControlSide, HeroControls> = {
@@ -749,7 +754,8 @@ export class MinigameEngine {
     if (this.phase !== 'playing' && this.phase !== 'paused') return;
     let sanitized: MatchResult;
     try {
-      sanitized = sanitizeResult(result, this.config);
+      const game = this.registry.get(this.selectedGameId) ?? this.registry.list()[0];
+      sanitized = sanitizeResult(result, this.config, { trustWinner: game?.trustWinner === true });
     } catch (error) {
       console.error('[engine] Ignoring malformed match result', error);
       return;
@@ -824,6 +830,7 @@ export class MinigameEngine {
       this.config.difficulty,
       this.config.season,
       gameUsesRoundLength(game),
+      gameUsesSeason(game),
     );
     this.resultsTitle.textContent = winnerName ? `WINNER: ${winnerName.toUpperCase()}` : 'DRAW!';
     this.resultsSub.textContent = winnerName

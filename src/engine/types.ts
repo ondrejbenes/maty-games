@@ -64,7 +64,11 @@ export interface HudState {
 
 /** Final round summary passed to `ctx.finish(result)` exactly once. */
 export interface MatchResult {
-  /** Recomputed by the engine from the two active heroes' scores: higher wins, equal scores are a draw. */
+  /**
+   * Recomputed by the engine from the two active heroes' scores by default (higher wins, equal scores
+   * are a draw). Games with `MinigameDefinition.trustWinner` may pass their own active hero or `'draw'`
+   * winner; invalid/inactive values still fall back to the score winner.
+   */
   winner: Winner;
   score: Scores;
   hp: HpMap;
@@ -107,6 +111,15 @@ export interface MinigameDefinition {
   controls: Record<PlayerId, HeroControls>;
   /** Default true. When false the lobby hides ROUND LENGTH and the results kicker omits the duration. */
   usesRoundLength?: boolean;
+  /** Default true. When false the lobby hides SEASON and the results kicker omits the season. */
+  usesSeason?: boolean;
+  /**
+   * Default false. When true, `finish(result)` keeps `result.winner` if it is an active hero or `'draw'`
+   * (e.g. best-of-three round wins); otherwise the score-derived winner is used.
+   */
+  trustWinner?: boolean;
+  /** Optional per-difficulty lobby hint overrides; missing entries fall back to `DIFFICULTY_OPTIONS`. */
+  difficultyHints?: Partial<Record<Difficulty, string>>;
   /**
    * Per-game key-label overrides merged over SIDE_KEYS (left/right independently; missing or undefined
    * fields fall back to SIDE_KEYS). An empty key label hides that row in the lobby controls card and hint.
