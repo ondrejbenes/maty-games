@@ -1,9 +1,10 @@
 # Block Bros. Minigames
 
-A local two-player browser minigame collection for playing together on one keyboard. Pick any two of four heroes — Mario, Luigi, Peach and Daisy — and choose a game in the lobby:
+A local two-player browser minigame collection for playing together on one keyboard. Pick any two of four heroes — Mario, Luigi, Peach and Daisy — and choose one of three games in the lobby:
 
 - **Block Bros. Brawl** (default): a side-view arena brawler vs turtles, shiitake mushrooms, flying **Boo Phantoms** and the rare **Bob-omb**, across four seasons and five random arenas. Don't stand still too long or you'll get **sleepy**!
 - **Little Houses**: a near-top-down blocky town of 19 numbered houses. Knock on doors, swat shiitake, and find the hidden red mushroom — keep it safe for a huge bonus, but never squish it!
+- **Gold Mountain**: a side-view car race out of a mine-tunnel maze under a mountain. Everyone has a car — even the chasing turtles! Escape through a warp pipe, grab shiitake, and win the best-of-three match.
 
 ## Quick start
 
@@ -27,12 +28,12 @@ npm run preview
 
 ## Lobby and setup
 
-1. Pick a game, a difficulty and a season (**RANDOM**, Spring, Summer, Autumn or Winter). For Block Bros. Brawl also pick a round length (1, 2 or 5 minutes); Little Houses has its own fixed 10-round structure, so ROUND LENGTH is hidden there.
+1. Pick a game, a difficulty and a season (**RANDOM**, Spring, Summer, Autumn or Winter). For Block Bros. Brawl also pick a round length (1, 2 or 5 minutes). Little Houses has its own fixed 10-round structure (ROUND LENGTH hidden), and Gold Mountain has best-of-three rounds with a difficulty-based escape time (ROUND LENGTH and SEASON both hidden; difficulty hints show `100s to escape` / `80s to escape` / `60s to escape`).
 2. Pick a hero for **P1 · LEFT KEYS** and a hero for **P2 · RIGHT KEYS**. Any two different heroes work; picking one already used by the other side auto-swaps that side to your previous hero. Defaults: Mario left, Luigi right.
 3. Hit **Start Game**. Defaults are Normal difficulty, Random season, 2 minutes (Brawl).
-4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and Brawl rolls a fresh arena) or **Change Settings** (back to the lobby). Higher score wins; equal scores are a draw — only the two active heroes can win.
+4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and Brawl rolls a fresh arena, Gold Mountain starts a fresh match) or **Change Settings** (back to the lobby). In Block Bros. Brawl and Little Houses the higher score wins and equal scores are a draw — only the two active heroes can win. Gold Mountain is decided by best-of-three round wins (then total shiitake points); its winner can therefore have fewer total points (see below).
 
-Weapons, hearts, scores, HUD panels and nameplates stay with the hero; keys and start/respawn points follow the keyboard side (left-side hero spawns on the left). The HUD and results show only the two active heroes in side order (`P1` left, `P2` right). `P` or `Esc` pauses both games; pausing also offers **End Round** (back to lobby), and losing window focus pauses automatically. The HUD has Quit. The page asks for confirmation before closing or reloading mid-round; `Ctrl` shortcuts such as `Ctrl+P` behave normally.
+Weapons, hearts, scores, HUD panels and nameplates stay with the hero; keys and start/respawn points follow the keyboard side (left-side hero spawns on the left). The HUD and results show only the two active heroes in side order (`P1` left, `P2` right). `P` or `Esc` pauses all games; pausing also offers **End Round** (back to lobby), and losing window focus pauses automatically. The HUD has Quit. The page asks for confirmation before closing or reloading mid-round; `Ctrl` shortcuts such as `Ctrl+P` behave normally.
 
 ## Block Bros. Brawl
 
@@ -120,11 +121,47 @@ Little Houses has no jump — movement is 4-directional.
 
 P1's attack is on `F` and P2's is on the numeric keypad's `0` (`Num 0`, works with NumLock on or off; a full-size keyboard with a numpad is needed for P2). `Ctrl` and `/` are not gameplay keys.
 
+## Gold Mountain
+
+A side-view cross-section of a mountain: summit road at the top, four tunnel levels of a mine maze below. Two heroes race their **toy cars** out of the maze while three **evil turtle karts** chase them. It is a **best-of-three**: first to win 2 rounds takes the match.
+
+### How to play
+
+- **Goal:** drive and hop through the tunnels to touch any of the **5 classic green warp-pipe exits** (spread across the upper levels; none on the starting bottom level). Touching a pipe instantly wins that round and pops your car out on the summit. There are no upgrades or attacks — just driving, hopping and dodging.
+- **Pickups:** **18 stationary shiitake** are scattered on floors and in the air (some need a hop). Each is **+10 points** to the collector and respawns every round. Escaping first scores no extra points; points are the tiebreaker, not the main win condition.
+- **Turtles:** three turtle karts patrol the tunnels and chase the nearest car along waypoint paths. If a turtle overlaps your car for **1.2 seconds** continuously (a `!` bubble and red bar fill as a warning), you lose **1 heart** and get knocked back with 0.9 s of blinking invulnerability. Drive away before the bar fills to reset it. After landing a hit, that turtle **WAITs for 3 seconds** (dizzy stars) and cannot chase or hurt anyone, then resumes its hunt; each turtle has its own timer.
+- **Hearts:** each hero has **5 hearts per round**. At 0 you are **OUT OF THE RACE** for that round (wrecked car, cannot move, collect or exit) until the next round resets hearts to 5. A round does not end just because one car is out.
+- **Hopping:** press Hop to jump; inside tunnels the ceiling caps the hop, so climbing to the room above means standing under a **hatch** (an opening in the slab above) and hopping while steering toward the next room. Driving off a hatch drops you down a level.
+- **Best of three:** each round ends the moment someone escapes. If the round timer reaches 0 with no escape (or both cars are wrecked), the hero with more shiitake points **that round** wins the round; a points tie is a drawn round (it still banks the points). Round wins are shown on an overlay after each round, then cars, hearts, pickups and turtles reset. The match ends at 2 round wins (so it can finish 2–0 after two rounds) or after round 3.
+- **Overall winner:** more round wins; if round wins are level, more total shiitake points across the match; otherwise a draw. Because escape is what wins rounds, **the winner can have fewer total points** — e.g. 2 escapes with 0 pickups beat 60+ shiitake points. The results screen still shows both heroes' total points, with a reason like `Best of 3: Mario wins 2–0 (0–60 pts)` and a `ROUND COMPLETE · NORMAL` kicker (no round length or season).
+
+### Difficulty (Gold Mountain)
+
+Difficulty changes **only the round time limit** — turtles, hearts, points and speeds are the same on every setting:
+
+| Difficulty | Escape time limit | Lobby hint |
+| --- | --- | --- |
+| Easy | 100 s (`01:40` on the HUD) | `100s to escape` |
+| Normal | 80 s (`01:20`) | `80s to escape` |
+| Hard | 60 s (`01:00`) | `60s to escape` |
+
+### Controls (Gold Mountain)
+
+| Side | Keys | Action |
+| --- | --- | --- |
+| Left side (P1) | `A` / `D` | Drive |
+| Left side (P1) | `W` | Hop |
+| Right side (P2) | `←` / `→` | Drive |
+| Right side (P2) | `↑` | Hop |
+
+There is no attack key; Hop is edge-triggered (holding it does not auto-hop), so no numpad is needed for Gold Mountain. P1 starts facing right and P2 facing left.
+
 ## Art and audio
 
-- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times with a hero-coloured facing chevron near their feet.
-- Enemies (including Boo, the Bob-omb, shiitake and the red mushroom), the town, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
-- Sound effects are synthesized in the browser (Web Audio) for both games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks, doors, fanfares and wipes; there are no audio files. If audio is unavailable, the games still run silently.
+- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times with a hero-coloured facing chevron near their feet in Brawl and Little Houses.
+- Gold Mountain cars are cut from photos of real toy cars in `assets/cars/` (`public/sprites/cars/`: Mario blue/red race car, Luigi black wing car, Peach blue Beetle, Daisy grey checker racer), mirrored to face right and drawn ~134–148 px wide; clean blocky hero drivers are overlaid in each cockpit.
+- Enemies (including Boo, the Bob-omb, shiitake, the red mushroom and turtle karts), the Little Houses town, Gold Mountain's mountain/tunnel cross-section, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
+- Sound effects are synthesized in the browser (Web Audio) for all three games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks/doors/fanfares/wipes, Gold Mountain engines/hops/alarms/warps; there are no audio files. If audio is unavailable, the games still run silently.
 
 ## What is in the repo
 
@@ -133,18 +170,20 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | Path | What it is |
 | --- | --- |
 | `index.html`, `src/main.ts` | Page entry point; boots the engine |
-| `src/engine/` | Shell, shared types, presets/roster/side helpers, per-game controls/kicker helpers, results, registry, pure tests |
+| `src/engine/` | Shell, shared types, presets/roster/side helpers, per-game controls/kicker/difficulty helpers, result/winner rules, registry (3 games), pure tests |
 | `src/ui/style.css` | Blocky lobby, HUD, pause and results styling |
 | `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, art (`art.ts`, `hero-art.ts`), SFX, unit tests |
 | `src/games/little-houses/` | Little Houses: town/swat/round rules, Phaser scene, procedural art, SFX, unit tests |
-| `public/sprites/` | Ready-to-use player sprites and their README |
-| `assets/` | Source photos and sprite-processing scripts |
+| `src/games/gold-mountain/` | Gold Mountain: car physics/maze/turtle/best-of-three rules, Phaser scene, procedural mountain art, SFX, unit tests |
+| `public/sprites/` | Player sprites (`mario.png`, `luigi.png`) + `cars/` (Gold Mountain car sprites) and their READMEs |
+| `assets/` | Source photos (`mario.jpg`, `luigi.jpg`, `cars/*.jpg`) and sprite-processing scripts (`processed/`, `cars/processed/`) |
 | `docs/ENGINE_CONTRACT.md` | Contract between engine shell and minigames |
 | `docs/PLATFORMER.md` | Gameplay internals for Block Bros. Brawl |
 | `docs/LITTLE_HOUSES.md` | Spec and implementation notes for Little Houses |
+| `docs/GOLD_MOUNTAIN.md` | Spec and implementation notes for Gold Mountain |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 175 tests (31 config + 9 registry + 88 Brawl rules + 47 Little Houses rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 258 tests (38 config + 13 registry + 88 Brawl rules + 47 Little Houses rules + 72 Gold Mountain rules).
 
 ## Scripts
 
@@ -160,33 +199,36 @@ Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM o
 
 The engine contract in `docs/ENGINE_CONTRACT.md` is the full reference. In short:
 
-1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, optional `usesRoundLength`/`sideKeys`, `create`).
-2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and registration order is lobby order and the default game (currently `platformer`, then `little-houses`).
-3. Fill in `controls` as action labels for all four heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`); set a label to `''` to hide that row (e.g. no jump). Optional `sideKeys` overrides the lobby key labels per side, and `usesRoundLength: false` hides ROUND LENGTH and omits the duration from results. The game itself still owns its keyboard handling. No engine changes needed.
+1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, optional `usesRoundLength`/`usesSeason`/`trustWinner`/`difficultyHints`/`sideKeys`, `create`).
+2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and registration order is lobby order and the default game (currently `platformer`, then `little-houses`, then `gold-mountain`).
+3. Fill in `controls` as action labels for all four heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`); set a label to `''` to hide that row (e.g. no jump or no attack). Optional `sideKeys` overrides the lobby key labels per side; `usesRoundLength: false` hides ROUND LENGTH and omits the duration from results; `usesSeason: false` hides SEASON and omits the season from the kicker; `difficultyHints` replaces the short hint under each difficulty for this game; `trustWinner: true` lets `ctx.finish` pass its own active-hero or `'draw'` winner (e.g. best-of-three round wins) instead of the engine deriving it from points. The game itself still owns its keyboard handling. No engine changes needed.
 4. In `create(ctx)`, build only inside `ctx.mount`, return idempotent `pause()`, `resume()` and `destroy()`, push state with `ctx.updateHud(...)`, and end the match with `ctx.finish(...)`. The shell handles the results screen, Play Again and teardown. Keep `index.ts` importable in Node (load Phaser inside `create()`).
 
 ## Sprites (optional)
 
-Source photos and filenames match character identity; both game sprites face right:
+Player photos and filenames match character identity; both sprites face right:
 
 - `assets/mario.jpg`: cyan figure, letter **M** -> `public/sprites/mario.png` (460×768, cutout mirrored horizontally so it faces right; the M is drawn unmirrored)
 - `assets/luigi.jpg`: orange figure, letter **L** -> `public/sprites/luigi.png` (416×768; the photographed blue power glove is removed from the sprite — the source photo still contains it — and the game draws Luigi's glove)
 
-`public/sprites/README.md` documents sizes, cutout steps, glove removal/orientation checks and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
+Gold Mountain cars are cut from toy-car photos in `assets/cars/` (`mario.jpg`, `luigi.jpg`, `peach.jpg`, `daisy.jpg`) -> `public/sprites/cars/{mario,luigi,peach,daisy}.png`, mirrored to face right, no drivers baked in (drivers are drawn in-game). `public/sprites/README.md` and `public/sprites/cars/README.md` document sizes, cutout steps, orientation checks and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
 
 ```sh
 python3 assets/processed/prepare_sprites.py
 python3 assets/processed/verify_sprites.py
+python3 assets/cars/processed/prepare_cars.py
+python3 assets/cars/processed/verify_cars.py
 ```
 
 ## Known limitations
 
 - Local pass-and-play on one keyboard only; there is no online play, accounts, saved scores or gamepad support.
-- A full-size desktop keyboard with a numeric keypad is required for P2's action key in both games (`Num 0` / `Numpad0`); mobile touchscreens are not playable.
+- A full-size desktop keyboard with a numeric keypad is required for P2's action key in Block Bros. Brawl and Little Houses (`Num 0` / `Numpad0`); Gold Mountain needs only the arrow keys and `↑`. Mobile touchscreens are not playable.
 - Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
 - Little Houses: there is no auto-knock — doors only open for houses a player actually knocked, so a zero-knock round uses up the round with no house cleared and no score change. Shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
+- Gold Mountain: cars are drawn 118 px tall and 134–148 px wide, so inside the 104 px tunnels about 13 px of roof is tucked behind the slab above (drivers stay fully visible). Climbing uses the hatch mechanic (a single hop while steering into a hatch); slab ceilings cap normal hops at 60–76 px, so rooms on the same level cannot be jumped across. Three turtle karts are always active and follow waypoint paths plus a short floor pursuit — they never jump and are never harmed (there is no attack key), and a turtle that lands a hit waits 3 s before chasing again. The last round adds ~3.2 s of round-over/match-over banners before results. The boot-failure card shares the other games' untested-in-browser pattern.
 - Boo Phantoms deliberately fly through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - The page prompts before leaving mid-round, but browser-reserved shortcuts cannot be blocked outright.
-- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`) exist only under `npm run dev`; they are not installed in production builds.
+- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`, `window.__goldMountainDebug`) exist only under `npm run dev`; they are not installed in production builds.
 - If the Phaser vendor chunk itself fails to load once, a page reload may be needed before starting again; a failed game chunk is retried automatically.
-- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest).
+- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest). Gold Mountain's mirrored cars have mirror-imaged decals (e.g. "HOT", "106"), left as photographed.
