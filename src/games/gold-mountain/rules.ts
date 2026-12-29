@@ -11,10 +11,10 @@ export const SIDES: readonly Side[] = ['left', 'right'];
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
 
-/** Summit road (mountain surface) y; the top band 0..140 is sky + surface, tunnels start below. */
-export const SURFACE_Y = 140;
-/** Bottom of the solid top rock band / ceiling of the top tunnel (y = 160). */
-export const ROCK_TOP_Y = 160;
+/** Summit road top line (mountain surface); sky is 0..SURFACE_Y. */
+export const SURFACE_Y = 116;
+/** Rock starts under the surface band. */
+export const ROCK_TOP_Y = 132;
 
 export const ROUNDS_TO_WIN = 2;
 export const MAX_ROUNDS = 3;
@@ -54,444 +54,814 @@ export const TURTLE_WAIT_Y_MS = 3000;
 /** Short player hurt i-frames after losing a heart (prevents same-instant double hits). */
 export const PLAYER_IFRAMES_MS = 900;
 export const TURTLE_DAMAGE = 1;
-export const TURTLE_SPEED = 186;
-/** How often a chasing turtle re-plans its waypoint path (ms). */
-export const TURTLE_REPLAN_MS = 280;
-/** Recoil impulses (px/s) applied when a turtle hit lands. */
-export const PLAYER_RECOIL_VX = 330;
-export const PLAYER_RECOIL_VY = -300;
-export const TURTLE_RECOIL_PX = 14;
 
 export type Phase = 'intro' | 'race' | 'roundEnd' | 'matchEnd';
 
-// ---------------------------------------------------------------- car physics (pure, shared by scene)
+// ---------------------------------------------------------------- movement constants
+
+/** Player lane speed: a horizontal cell (144 px) takes ~0.76 s, a vertical cell (94 px) ~0.5 s. */
+export const CAR_SPEED = 190;
+/** Turtles are slightly slower than heroes (150–165 px/s) so a clean driver can outrun them. */
+export const TURTLE_SPEED = 156;
+/** A tapped direction stays "wanted" this long so turns pressed just before an intersection register. */
+export const TURN_BUFFER_MS = 160;
+/** Pressing a perpendicular direction within this many px after leaving a centre still snaps back and turns. */
+export const CORNER_SNAP_PX = 24;
+/** Centre-to-centre distance (px) under which a turtle touches a hero car. */
+export const CONTACT_DIST = 30;
+/** Centre-to-centre distance (px) under which an exit pipe warps a hero car. */
+export const EXIT_RADIUS = 34;
+/** Centre-to-centre distance (px) under which a shiitake is collected. */
+export const PICKUP_RADIUS = 26;
+/** Decaying visual knock-back offset when a turtle hit lands (px and decay time). */
+export const PLAYER_RECOIL_PX = 20;
+export const TURTLE_RECOIL_PX = 12;
+export const RECOIL_DECAY_MS = 280;
+
+export type Dir = 'left' | 'right' | 'up' | 'down';
+export const DIRS: readonly Dir[] = ['up', 'left', 'down', 'right'];
+export type ViewKind = 'side' | 'rear' | 'front';
+
+/** Bit flags for open directions of a maze cell. */
+export const DIR_BIT: Record<Dir, number> = { up: 1, right: 2, down: 4, left: 8 };
+
+const OPPOSITE: Record<Dir, Dir> = { up: 'down', down: 'up', left: 'right', right: 'left' };
+
+export function oppositeDir(dir: Dir): Dir {
+  return OPPOSITE[dir];
+}
+
+/** Movement direction -> sprite view: left/right = side, up (away from camera) = rear, down = front. */
+export function viewForDir(dir: Dir): ViewKind {
+  if (dir === 'up') return 'rear';
+  if (dir === 'down') return 'front';
+  return 'side';
+}
+
+/** Side-view facing: right = 1, left = -1 (rear/front views are symmetric and ignore it). */
+export function facingForDir(dir: Dir): Facing {
+  return dir === 'left' ? -1 : 1;
+}
+
+// ---------------------------------------------------------------- the 8 x 6 maze (fixed layout)
+
+export const COLS = 8;
+export const ROWS = 6;
+export const CELL_W = 144;
+export const CELL_H = 94;
+export const GRID_X = 64;
+export const GRID_Y = 136;
+/** Half height of a horizontal tunnel lane (px). */
+export const LANE_HALF = 29;
+/** Half width of a vertical tunnel lane (px). */
+export const V_LANE_HALF = 31;
 
 /**
- * Car physics tuning (px, ms). Jump apex = jumpVel^2 / (2 * gravity) = 152 px, which is what lets a car
- * climb the 120 px hatch to the next tunnel (bump against the upper floor edge, hold toward it, jump).
- * Inside a tunnel the slab ceiling caps the hop (60 px in B/C/D, 76 px in A). Cars are 52x44 bodies
- * (smaller than their ~160x132 sprites for forgiving hits).
+ * MAZE_H[r][c] === '1' opens the passage between (c, r) and (c + 1, r) (c = 0..COLS-2, r = 0..ROWS-1).
+ * 6 rows x 7 chars.
  */
-export const CAR = {
-  halfW: 26,
-  halfH: 22,
-  height: 44,
-  width: 52,
-  accel: 1700,
-  airAccel: 1500,
-  maxSpeed: 265,
-  brakeDecel: 3200,
-  friction: 2200,
-  airDrag: 300,
-  gravity: 1900,
-  jumpVel: 760,
-  maxFall: 900,
-  coyoteMs: 90,
-  jumpBufferMs: 130,
-} as const;
-
-export const JUMP_APEX_PX = (CAR.jumpVel * CAR.jumpVel) / (2 * CAR.gravity);
-/** Conservative hop rise used by the reachability planner when there is no ceiling (16 px of headroom kept). */
-export const MAX_JUMP_RISE_PX = JUMP_APEX_PX - 16;
-/** Tunnel-to-tunnel rise (floor to the next floor up). */
-export const LEVEL_RISE = 120;
-
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export function rectsOverlap(a: Rect, b: Rect): boolean {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-}
-
-export function carBox(x: number, y: number, halfW: number = CAR.halfW, halfH: number = CAR.halfH): Rect {
-  return { x: x - halfW, y: y - halfH, w: halfW * 2, h: halfH * 2 };
-}
-
-// ---------------------------------------------------------------- maze geometry (single fixed 64x36 grid of 20px cells)
-
-export const CELL = 20;
-export const WALL_L = 40;
-export const WALL_R = 1240;
-export const SLAB_H = 16;
-export const FLOOR_A = 280;
-export const FLOOR_B = 400;
-export const FLOOR_C = 520;
-export const FLOOR_D = 640;
-export const HATCH_W = 100;
-
-export type Level = 'A' | 'B' | 'C' | 'D';
-
-export interface FloorPiece {
-  id: string;
-  level: Level;
-  x0: number;
-  x1: number;
-  y: number;
-}
+export const MAZE_H: readonly string[] = [
+  '0110111', // row 0
+  '1011011', // row 1
+  '1111111', // row 2
+  '1111101', // row 3
+  '1110100', // row 4
+  '0111011', // row 5
+];
 
 /**
- * Walkable tunnel rooms (floors). The four tunnel levels run across the mountain interior; within a
- * level, rooms are separated by 100 px hatches (holes in the slab) that connect up/down to the rooms
- * on the neighbouring levels. Rooms on the same level are never jumpable across (the slab ceiling caps
- * the hop well below the 100 px hatch), so travel between rooms goes through the hatches.
+ * MAZE_V[r][c] === '1' opens the passage between (c, r) and (c, r + 1) (r = 0..ROWS-2, c = 0..COLS-1).
+ * 5 rows x 8 chars. Perfect-maze backtracker seed 2831 plus 4 loop openings: 48 cells, 51 passages
+ * (4 loops), 8 dead ends.
  */
-export const FLOORS: readonly FloorPiece[] = [
-  { id: 'D', level: 'D', x0: 40, x1: 1240, y: FLOOR_D },
-  { id: 'C1', level: 'C', x0: 40, x1: 280, y: FLOOR_C },
-  { id: 'C2', level: 'C', x0: 380, x1: 660, y: FLOOR_C },
-  { id: 'C3', level: 'C', x0: 760, x1: 1000, y: FLOOR_C },
-  { id: 'C4', level: 'C', x0: 1100, x1: 1240, y: FLOOR_C },
-  { id: 'B1', level: 'B', x0: 40, x1: 160, y: FLOOR_B },
-  { id: 'B2', level: 'B', x0: 260, x1: 560, y: FLOOR_B },
-  { id: 'B3', level: 'B', x0: 660, x1: 900, y: FLOOR_B },
-  { id: 'B4', level: 'B', x0: 1000, x1: 1240, y: FLOOR_B },
-  { id: 'A1', level: 'A', x0: 40, x1: 380, y: FLOOR_A },
-  { id: 'A2', level: 'A', x0: 480, x1: 760, y: FLOOR_A },
-  { id: 'A3', level: 'A', x0: 860, x1: 1240, y: FLOOR_A },
+export const MAZE_V: readonly string[] = [
+  '10101100', // row 0 -> 1
+  '01000001', // row 1 -> 2
+  '10001001', // row 2 -> 3
+  '10101010', // row 3 -> 4
+  '11010111', // row 4 -> 5
 ];
 
-export interface HatchSpec {
-  id: string;
-  /** Level of the slab this hatch is cut into: [x0, x1] at y = FLOOR_<level>. */
-  level: 'A' | 'B' | 'C';
-  x0: number;
-  x1: number;
-  y: number;
+/** True when a cell coordinate is inside the 8 x 6 grid. */
+export function inGrid(col: number, row: number): boolean {
+  return Number.isInteger(col) && Number.isInteger(row) && col >= 0 && col < COLS && row >= 0 && row < ROWS;
 }
 
-/** Eight 100 px hatches (3 in the C slab, 3 in the B slab, 2 in the A slab). Each one climbs and drops. */
-export const HATCHES: readonly HatchSpec[] = [
-  { id: 'HC_L', level: 'C', x0: 280, x1: 380, y: FLOOR_C },
-  { id: 'HC_M', level: 'C', x0: 660, x1: 760, y: FLOOR_C },
-  { id: 'HC_R', level: 'C', x0: 1000, x1: 1100, y: FLOOR_C },
-  { id: 'HB_L', level: 'B', x0: 160, x1: 260, y: FLOOR_B },
-  { id: 'HB_M', level: 'B', x0: 560, x1: 660, y: FLOOR_B },
-  { id: 'HB_R', level: 'B', x0: 900, x1: 1000, y: FLOOR_B },
-  { id: 'HA1', level: 'A', x0: 380, x1: 480, y: FLOOR_A },
-  { id: 'HA2', level: 'A', x0: 760, x1: 860, y: FLOOR_A },
-];
-
-/** Collision solids: rock frame, bedrock and the three tunnel slabs with their hatch holes cut out. */
-export const SOLIDS: readonly Rect[] = (() => {
-  const list: Rect[] = [
-    // top rock band (surface + 20 px cap): nothing can jump above y = ROCK_TOP_Y
-    { x: 0, y: 0, w: VIEW_W, h: ROCK_TOP_Y },
-    // side walls + bedrock under the lowest floor
-    { x: 0, y: 0, w: WALL_L, h: VIEW_H },
-    { x: WALL_R, y: 0, w: VIEW_W - WALL_R, h: VIEW_H },
-    { x: 0, y: FLOOR_D, w: VIEW_W, h: VIEW_H - FLOOR_D },
-  ];
-  // slabs: merge each floor piece's solid span, splitting around hatches per level
-  for (const level of ['A', 'B', 'C'] as const) {
-    const y = level === 'A' ? FLOOR_A : level === 'B' ? FLOOR_B : FLOOR_C;
-    let cursor = WALL_L;
-    const holes = HATCHES.filter((h) => h.level === level).sort((a, b) => a.x0 - b.x0);
-    for (const h of holes) {
-      if (h.x0 > cursor) list.push({ x: cursor, y, w: h.x0 - cursor, h: SLAB_H });
-      cursor = h.x1;
-    }
-    if (cursor < WALL_R) list.push({ x: cursor, y, w: WALL_R - cursor, h: SLAB_H });
-  }
-  return list;
-})();
-
-/** Grid occupancy (64x36 cells of 20 px) used by the procedural background painter. */
-export function buildOccupancyGrid(): boolean[][] {
-  const cols = VIEW_W / CELL;
-  const rows = VIEW_H / CELL;
-  const grid: boolean[][] = Array.from({ length: rows }, () => new Array<boolean>(cols).fill(false));
-  for (const s of SOLIDS) {
-    const c0 = Math.floor(s.x / CELL);
-    const c1 = Math.ceil((s.x + s.w) / CELL);
-    const r0 = Math.floor(s.y / CELL);
-    const r1 = Math.ceil((s.y + s.h) / CELL);
-    for (let r = Math.max(0, r0); r < Math.min(rows, r1); r += 1) {
-      for (let c = Math.max(0, c0); c < Math.min(cols, c1); c += 1) grid[r]![c] = true;
-    }
-  }
-  return grid;
+/** Lane centre x of a column. */
+export function laneX(col: number): number {
+  return GRID_X + col * CELL_W + CELL_W / 2;
 }
 
-// ---------------------------------------------------------------- exits, pickups, starts
+/** Lane centre y of a row. */
+export function laneY(row: number): number {
+  return GRID_Y + row * CELL_H + CELL_H / 2;
+}
+
+export function cellCenter(col: number, row: number): { x: number; y: number } {
+  return { x: laneX(col), y: laneY(row) };
+}
+
+/** True when there is an open passage between two grid-adjacent cells. */
+export function isOpenBetween(c1: number, r1: number, c2: number, r2: number): boolean {
+  if (!inGrid(c1, r1) || !inGrid(c2, r2)) return false;
+  const dc = c2 - c1;
+  const dr = r2 - r1;
+  if (dr === 0 && Math.abs(dc) === 1) {
+    const c = Math.min(c1, c2);
+    return MAZE_H[r1]![c] === '1';
+  }
+  if (dc === 0 && Math.abs(dr) === 1) {
+    const r = Math.min(r1, r2);
+    return MAZE_V[r]![c1] === '1';
+  }
+  return false;
+}
+
+/** Bit mask (DIR_BIT) of open passages leaving a cell. */
+export function openMask(col: number, row: number): number {
+  if (!inGrid(col, row)) return 0;
+  let mask = 0;
+  if (row > 0 && isOpenBetween(col, row, col, row - 1)) mask |= DIR_BIT.up;
+  if (col < COLS - 1 && isOpenBetween(col, row, col + 1, row)) mask |= DIR_BIT.right;
+  if (row < ROWS - 1 && isOpenBetween(col, row, col, row + 1)) mask |= DIR_BIT.down;
+  if (col > 0 && isOpenBetween(col, row, col - 1, row)) mask |= DIR_BIT.left;
+  return mask;
+}
+
+export function canMove(mask: number, dir: Dir): boolean {
+  return (mask & DIR_BIT[dir]) !== 0;
+}
+
+/** Neighbour cell in a direction (whether or not that passage is open). */
+export function cellInDir(col: number, row: number, dir: Dir): { col: number; row: number } {
+  if (dir === 'up') return { col, row: row - 1 };
+  if (dir === 'down') return { col, row: row + 1 };
+  if (dir === 'left') return { col: col - 1, row };
+  return { col: col + 1, row };
+}
+
+/** Grid distance of one lane in a direction (px): horizontal cells are wider than vertical ones. */
+export function laneLen(dir: Dir): number {
+  return dir === 'left' || dir === 'right' ? CELL_W : CELL_H;
+}
+
+/** Every open undirected passage as [col, row, 'R' | 'D'] (R = to (col+1,row), D = to (col,row+1)). */
+export function mazeEdges(): { col: number; row: number; dir: 'R' | 'D' }[] {
+  const out: { col: number; row: number; dir: 'R' | 'D' }[] = [];
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      if (c < COLS - 1 && MAZE_H[r]![c] === '1') out.push({ col: c, row: r, dir: 'R' });
+      if (r < ROWS - 1 && MAZE_V[r]![c] === '1') out.push({ col: c, row: r, dir: 'D' });
+    }
+  }
+  return out;
+}
+
+export function openEdgeCount(): number {
+  return mazeEdges().length;
+}
+
+/** Cells with exactly one open passage (not counting the two start cells / exits specially). */
+export function deadEndCells(): { col: number; row: number }[] {
+  const out: { col: number; row: number }[] = [];
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      if (popcount(openMask(c, r)) === 1) out.push({ col: c, row: r });
+    }
+  }
+  return out;
+}
+
+function popcount(n: number): number {
+  let x = n;
+  let count = 0;
+  while (x > 0) {
+    count += x & 1;
+    x >>>= 1;
+  }
+  return count;
+}
+
+/** BFS hop distances (in cells) from a source cell to every cell; unreachable cells keep Infinity. */
+export function bfsDistances(fromCol: number, fromRow: number): number[][] {
+  const dist: number[][] = Array.from({ length: ROWS }, () => new Array<number>(COLS).fill(Infinity));
+  if (!inGrid(fromCol, fromRow)) return dist;
+  dist[fromRow]![fromCol] = 0;
+  const queue: [number, number][] = [[fromCol, fromRow]];
+  while (queue.length > 0) {
+    const [c, r] = queue.shift()!;
+    for (const d of DIRS) {
+      if (!canMove(openMask(c, r), d)) continue;
+      const n = cellInDir(c, r, d);
+      if (dist[n.row]![n.col]! > dist[r]![c]! + 1) {
+        dist[n.row]![n.col] = dist[r]![c]! + 1;
+        queue.push([n.col, n.row]);
+      }
+    }
+  }
+  return dist;
+}
+
+/** BFS edges from a source cell: previous cell and the direction taken to reach each cell. */
+function bfsTree(fromCol: number, fromRow: number): { prev: ({ col: number; row: number } | null)[][]; dist: number[][] } {
+  const dist: number[][] = Array.from({ length: ROWS }, () => new Array<number>(COLS).fill(Infinity));
+  const prev: ({ col: number; row: number } | null)[][] = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+  if (!inGrid(fromCol, fromRow)) return { prev, dist };
+  dist[fromRow]![fromCol] = 0;
+  const queue: [number, number][] = [[fromCol, fromRow]];
+  while (queue.length > 0) {
+    const [c, r] = queue.shift()!;
+    for (const d of DIRS) {
+      if (!canMove(openMask(c, r), d)) continue;
+      const n = cellInDir(c, r, d);
+      if (dist[n.row]![n.col]! > dist[r]![c]! + 1) {
+        dist[n.row]![n.col] = dist[r]![c]! + 1;
+        prev[n.row]![n.col] = { col: c, row: r };
+        queue.push([n.col, n.row]);
+      }
+    }
+  }
+  return { prev, dist };
+}
+
+/** Directions of a shortest path from one cell to another (empty when the same cell, null if unreachable). */
+export function shortestDirPath(fromCol: number, fromRow: number, toCol: number, toRow: number): Dir[] | null {
+  if (!inGrid(fromCol, fromRow) || !inGrid(toCol, toRow)) return null;
+  if (fromCol === toCol && fromRow === toRow) return [];
+  const { prev, dist } = bfsTree(fromCol, fromRow);
+  if (!Number.isFinite(dist[toRow]![toCol]!)) return null;
+  const dirs: Dir[] = [];
+  let c = toCol;
+  let r = toRow;
+  while (!(c === fromCol && r === fromRow)) {
+    const p = prev[r]![c]!;
+    if (p.row === r && p.col === c - 1) dirs.push('right');
+    else if (p.row === r && p.col === c + 1) dirs.push('left');
+    else if (p.col === c && p.row === r - 1) dirs.push('down');
+    else dirs.push('up');
+    c = p.col;
+    r = p.row;
+  }
+  return dirs.reverse();
+}
+
+export function shortestCellPath(fromCol: number, fromRow: number, toCol: number, toRow: number): { col: number; row: number }[] | null {
+  const dirs = shortestDirPath(fromCol, fromRow, toCol, toRow);
+  if (!dirs) return null;
+  const cells = [{ col: fromCol, row: fromRow }];
+  let c = fromCol;
+  let r = fromRow;
+  for (const d of dirs) {
+    const n = cellInDir(c, r, d);
+    c = n.col;
+    r = n.row;
+    cells.push({ col: c, row: r });
+  }
+  return cells;
+}
+
+/** First step of a shortest path from a cell to the nearest of several target cells (null if none reachable). */
+export function firstStepTowards(
+  fromCol: number,
+  fromRow: number,
+  targets: readonly { col: number; row: number }[],
+): { dir: Dir | null; targetIndex: number; dist: number } | null {
+  if (targets.length === 0) return null;
+  const { prev, dist } = bfsTree(fromCol, fromRow);
+  let best = -1;
+  let bestDist = Infinity;
+  targets.forEach((t, i) => {
+    if (!inGrid(t.col, t.row)) return;
+    const d = dist[t.row]![t.col]!;
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  });
+  if (best < 0 || !Number.isFinite(bestDist)) return null;
+  if (bestDist === 0) return { dir: null, targetIndex: best, dist: 0 };
+  // walk back to the cell next to the source
+  let c = targets[best]!.col;
+  let r = targets[best]!.row;
+  while (true) {
+    const p = prev[r]![c]!;
+    if (p.col === fromCol && p.row === fromRow) break;
+    c = p.col;
+    r = p.row;
+  }
+  let dir: Dir;
+  if (c === fromCol + 1) dir = 'right';
+  else if (c === fromCol - 1) dir = 'left';
+  else if (r === fromRow + 1) dir = 'down';
+  else dir = 'up';
+  return { dir, targetIndex: best, dist: bestDist };
+}
+
+/** Nearest grid cell to a free pixel position (used by debug teleports). */
+export function nearestCell(x: number, y: number): { col: number; row: number } {
+  const col = PhaserClamp(Math.round((x - GRID_X - CELL_W / 2) / CELL_W), 0, COLS - 1);
+  const row = PhaserClamp(Math.round((y - GRID_Y - CELL_H / 2) / CELL_H), 0, ROWS - 1);
+  return { col, row };
+}
+
+function PhaserClamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+// ---------------------------------------------------------------- exits, pickups, starts, turtles
 
 export interface ExitSpec {
   id: string;
-  /** Short label shown on the pipe's sign, e.g. `EXIT 1`. */
   label: string;
-  /** Pipe centre x and the floor y it stands on. */
+  col: number;
+  row: number;
   x: number;
   y: number;
-  level: Level;
-  /** Floor room the pipe stands in. */
-  room: string;
-  /** Where the escaping car pops out on the summit road. */
-  surfaceX: number;
-  /** Trigger rect (slightly forgiving, inside the 64x80 pipe art). */
-  rect: Rect;
 }
 
-/** Five classic green warp pipes; touching any one wins the round instantly. */
+/** EXACTLY three green warp pipes, all on the top underground row (row 0) at distinct columns. */
 export const EXITS: readonly ExitSpec[] = [
-  { id: 'pipe-c-left', label: 'EXIT 1', x: 150, y: FLOOR_C, level: 'C', room: 'C1', surfaceX: 396, rect: { x: 122, y: FLOOR_C - 68, w: 56, h: 68 } },
-  { id: 'pipe-c-right', label: 'EXIT 2', x: 1180, y: FLOOR_C, level: 'C', room: 'C4', surfaceX: 1120, rect: { x: 1152, y: FLOOR_C - 68, w: 56, h: 68 } },
-  { id: 'pipe-b-left', label: 'EXIT 3', x: 100, y: FLOOR_B, level: 'B', room: 'B1', surfaceX: 560, rect: { x: 72, y: FLOOR_B - 68, w: 56, h: 68 } },
-  { id: 'pipe-b-right', label: 'EXIT 4', x: 1180, y: FLOOR_B, level: 'B', room: 'B4', surfaceX: 780, rect: { x: 1152, y: FLOOR_B - 68, w: 56, h: 68 } },
-  { id: 'pipe-a-top', label: 'EXIT 5', x: 1180, y: FLOOR_A, level: 'A', room: 'A3', surfaceX: 1030, rect: { x: 1152, y: FLOOR_A - 68, w: 56, h: 68 } },
+  { id: 'pipe-left', label: 'EXIT 1', col: 0, row: 0, x: laneX(0), y: laneY(0) },
+  { id: 'pipe-mid', label: 'EXIT 2', col: 3, row: 0, x: laneX(3), y: laneY(0) },
+  { id: 'pipe-right', label: 'EXIT 3', col: 7, row: 0, x: laneX(7), y: laneY(0) },
 ];
 
 export interface PickupSpec {
   id: string;
+  col: number;
+  row: number;
   x: number;
   y: number;
   value: number;
-  /** Room (or D) the pickup floats above. */
-  platform: string;
-  air: boolean;
 }
 
-/** Air pickups float 84 px above the floor (26 px above a resting car's roof): a hop is needed to grab them. */
-export const AIR_PICKUP_LIFT = 84;
-export const FLOOR_PICKUP_LIFT = 30;
-export const PICKUP_HALF = 13;
-
-/** 18 stationary shiitake: floor pickups everywhere plus 4 air pickups that need a hop. */
-export const PICKUPS: readonly PickupSpec[] = [
-  { id: 'p1', x: 140, y: FLOOR_D - 30, platform: 'D', air: false, value: PICKUP_POINTS },
-  { id: 'p2', x: 560, y: FLOOR_D - AIR_PICKUP_LIFT, platform: 'D', air: true, value: PICKUP_POINTS },
-  { id: 'p3', x: 900, y: FLOOR_D - 30, platform: 'D', air: false, value: PICKUP_POINTS },
-  { id: 'p4', x: 235, y: FLOOR_C - 30, platform: 'C1', air: false, value: PICKUP_POINTS },
-  { id: 'p5', x: 440, y: FLOOR_C - 30, platform: 'C2', air: false, value: PICKUP_POINTS },
-  { id: 'p6', x: 520, y: FLOOR_C - AIR_PICKUP_LIFT, platform: 'C2', air: true, value: PICKUP_POINTS },
-  { id: 'p7', x: 820, y: FLOOR_C - 30, platform: 'C3', air: false, value: PICKUP_POINTS },
-  { id: 'p8', x: 1120, y: FLOOR_C - 30, platform: 'C4', air: false, value: PICKUP_POINTS },
-  { id: 'p9', x: 330, y: FLOOR_B - 30, platform: 'B2', air: false, value: PICKUP_POINTS },
-  { id: 'p10', x: 430, y: FLOOR_B - AIR_PICKUP_LIFT, platform: 'B2', air: true, value: PICKUP_POINTS },
-  { id: 'p11', x: 500, y: FLOOR_B - 30, platform: 'B2', air: false, value: PICKUP_POINTS },
-  { id: 'p12', x: 720, y: FLOOR_B - 30, platform: 'B3', air: false, value: PICKUP_POINTS },
-  { id: 'p13', x: 140, y: FLOOR_A - 30, platform: 'A1', air: false, value: PICKUP_POINTS },
-  { id: 'p14', x: 300, y: FLOOR_A - 30, platform: 'A1', air: false, value: PICKUP_POINTS },
-  { id: 'p15', x: 220, y: FLOOR_A - AIR_PICKUP_LIFT, platform: 'A1', air: true, value: PICKUP_POINTS },
-  { id: 'p16', x: 600, y: FLOOR_A - 30, platform: 'A2', air: false, value: PICKUP_POINTS },
-  { id: 'p17', x: 950, y: FLOOR_A - 30, platform: 'A3', air: false, value: PICKUP_POINTS },
-  { id: 'p18', x: 1080, y: FLOOR_A - 30, platform: 'A3', air: false, value: PICKUP_POINTS },
+/** Cell coordinates of the 22 stationary shiitake (never on exit or start cells). */
+export const PICKUP_CELLS: readonly [number, number][] = [
+  [1, 0], [4, 0], [6, 0],
+  [0, 1], [2, 1], [5, 1], [7, 1],
+  [1, 2], [3, 2], [4, 2], [6, 2],
+  [0, 3], [2, 3], [5, 3], [7, 3],
+  [0, 4], [3, 4], [6, 4], [7, 4],
+  [0, 5], [2, 5], [7, 5],
 ];
 
-export const STARTS: Record<Side, { x: number; y: number; facing: Facing }> = {
-  left: { x: 560, y: FLOOR_D - CAR.halfH, facing: 1 },
-  right: { x: 720, y: FLOOR_D - CAR.halfH, facing: -1 },
-};
+export const PICKUPS: readonly PickupSpec[] = PICKUP_CELLS.map(([col, row], i) => ({
+  id: `p${i + 1}`,
+  col,
+  row,
+  x: laneX(col),
+  y: laneY(row),
+  value: PICKUP_POINTS,
+}));
 
-/** Safe bounds for the car centre. */
-export const CAR_BOUNDS = {
-  minX: WALL_L + CAR.halfW,
-  maxX: WALL_R - CAR.halfW,
-  minY: ROCK_TOP_Y + CAR.halfH,
-  maxY: FLOOR_D - CAR.halfH,
-} as const;
-
-// ---------------------------------------------------------------- turtle waypoint graph
-
-export interface WaypointSpec {
-  id: string;
+export interface StartSpec {
+  col: number;
+  row: number;
   x: number;
   y: number;
+  /** Default view direction (P1 side facing right, P2 side facing left). */
+  dir: Dir;
 }
 
-export interface WaypointEdgeSpec {
-  a: string;
-  b: string;
-  kind: 'drive' | 'hop';
-  /** Directed edge (drop shafts) — only traversable from a to b. */
-  oneWay?: boolean;
-}
-
-/** Waypoint centres (car centre coordinates) covering every tunnel room, hatch approach and hatch landing. */
-export const WAYPOINTS: readonly WaypointSpec[] = [
-  // level D (one long room)
-  { id: 'd1', x: 80, y: FLOOR_D - CAR.halfH },
-  { id: 'd2', x: 200, y: FLOOR_D - CAR.halfH },
-  { id: 'd3', x: 330, y: FLOOR_D - CAR.halfH },
-  { id: 'd4', x: 480, y: FLOOR_D - CAR.halfH },
-  { id: 'd5', x: 620, y: FLOOR_D - CAR.halfH },
-  { id: 'd6', x: 710, y: FLOOR_D - CAR.halfH },
-  { id: 'd7', x: 860, y: FLOOR_D - CAR.halfH },
-  { id: 'd7b', x: 955, y: FLOOR_D - CAR.halfH },
-  { id: 'd8', x: 1050, y: FLOOR_D - CAR.halfH },
-  { id: 'd9', x: 1160, y: FLOOR_D - CAR.halfH },
-  { id: 'd10', x: 1210, y: FLOOR_D - CAR.halfH },
-  // level C
-  { id: 'c1', x: 90, y: FLOOR_C - CAR.halfH },
-  { id: 'c2', x: 220, y: FLOOR_C - CAR.halfH },
-  { id: 'c3', x: 430, y: FLOOR_C - CAR.halfH },
-  { id: 'c4', x: 610, y: FLOOR_C - CAR.halfH },
-  { id: 'c5', x: 810, y: FLOOR_C - CAR.halfH },
-  { id: 'c6', x: 950, y: FLOOR_C - CAR.halfH },
-  { id: 'c7', x: 1150, y: FLOOR_C - CAR.halfH },
-  // level B
-  { id: 'b1', x: 100, y: FLOOR_B - CAR.halfH },
-  { id: 'b2', x: 320, y: FLOOR_B - CAR.halfH },
-  { id: 'b3', x: 450, y: FLOOR_B - CAR.halfH },
-  { id: 'b4', x: 700, y: FLOOR_B - CAR.halfH },
-  { id: 'b5', x: 820, y: FLOOR_B - CAR.halfH },
-  { id: 'b6', x: 860, y: FLOOR_B - CAR.halfH },
-  { id: 'b7', x: 1060, y: FLOOR_B - CAR.halfH },
-  { id: 'b8', x: 1150, y: FLOOR_B - CAR.halfH },
-  // level A
-  { id: 'a1', x: 150, y: FLOOR_A - CAR.halfH },
-  { id: 'a2', x: 300, y: FLOOR_A - CAR.halfH },
-  { id: 'a3', x: 560, y: FLOOR_A - CAR.halfH },
-  { id: 'a4', x: 680, y: FLOOR_A - CAR.halfH },
-  { id: 'a5', x: 920, y: FLOOR_A - CAR.halfH },
-  { id: 'a6', x: 1060, y: FLOOR_A - CAR.halfH },
-  { id: 'a7', x: 1150, y: FLOOR_A - CAR.halfH },
-];
-
-export const WAYPOINT_EDGES: readonly WaypointEdgeSpec[] = [
-  // D floor run
-  { a: 'd1', b: 'd2', kind: 'drive' },
-  { a: 'd2', b: 'd3', kind: 'drive' },
-  { a: 'd3', b: 'd4', kind: 'drive' },
-  { a: 'd4', b: 'd5', kind: 'drive' },
-  { a: 'd5', b: 'd6', kind: 'drive' },
-  { a: 'd6', b: 'd7', kind: 'drive' },
-  { a: 'd7', b: 'd7b', kind: 'drive' },
-  { a: 'd7b', b: 'd8', kind: 'drive' },
-  { a: 'd8', b: 'd9', kind: 'drive' },
-  { a: 'd9', b: 'd10', kind: 'drive' },
-  // hatch HC_L [280,380]: D <-> C1 / C2
-  { a: 'd3', b: 'c2', kind: 'hop' },
-  { a: 'd3', b: 'c3', kind: 'hop' },
-  // hatch HC_M [660,760]: D <-> C2 / C3
-  { a: 'd6', b: 'c4', kind: 'hop' },
-  { a: 'd6', b: 'c5', kind: 'hop' },
-  // hatch HC_R [1000,1100]: D <-> C3 / C4
-  { a: 'd8', b: 'c6', kind: 'hop' },
-  { a: 'd8', b: 'c7', kind: 'hop' },
-  // C room runs
-  { a: 'c1', b: 'c2', kind: 'drive' },
-  { a: 'c3', b: 'c4', kind: 'drive' },
-  { a: 'c5', b: 'c6', kind: 'drive' },
-  // hatch HB_L [160,260]: C1 <-> B1 / B2
-  { a: 'c2', b: 'b1', kind: 'hop' },
-  { a: 'c2', b: 'b2', kind: 'hop' },
-  // hatch HB_M [560,660]: C2 <-> B2 / B3
-  { a: 'c4', b: 'b3', kind: 'hop' },
-  { a: 'c4', b: 'b4', kind: 'hop' },
-  // hatch HB_R [900,1000]: C3 <-> B3 / B4
-  { a: 'c6', b: 'b6', kind: 'hop' },
-  { a: 'c6', b: 'b7', kind: 'hop' },
-  // B room runs
-  { a: 'b2', b: 'b3', kind: 'drive' },
-  { a: 'b4', b: 'b5', kind: 'drive' },
-  { a: 'b5', b: 'b6', kind: 'drive' },
-  { a: 'b7', b: 'b8', kind: 'drive' },
-  // hatch HA1 [380,480]: B2 <-> A1 / A2
-  { a: 'b3', b: 'a2', kind: 'hop' },
-  { a: 'b3', b: 'a3', kind: 'hop' },
-  // hatch HA2 [760,860]: B3 <-> A2 / A3
-  { a: 'b5', b: 'a4', kind: 'hop' },
-  { a: 'b5', b: 'a5', kind: 'hop' },
-  // A room runs
-  { a: 'a1', b: 'a2', kind: 'drive' },
-  { a: 'a3', b: 'a4', kind: 'drive' },
-  { a: 'a5', b: 'a6', kind: 'drive' },
-  { a: 'a6', b: 'a7', kind: 'drive' },
-];
-
-export interface WaypointStep {
-  to: string;
-  kind: 'drive' | 'hop';
-}
-
-export function buildWaypointGraph(): Map<string, WaypointStep[]> {
-  const graph = new Map<string, WaypointStep[]>();
-  for (const w of WAYPOINTS) graph.set(w.id, []);
-  for (const e of WAYPOINT_EDGES) {
-    graph.get(e.a)?.push({ to: e.b, kind: e.kind });
-    if (!e.oneWay) graph.get(e.b)?.push({ to: e.a, kind: e.kind });
-  }
-  return graph;
-}
-
-export function getWaypoint(id: string): WaypointSpec | undefined {
-  return WAYPOINTS.find((w) => w.id === id);
-}
-
-export function nearestWaypointId(x: number, y: number): string {
-  let best = WAYPOINTS[0]!;
-  let bestD = Infinity;
-  for (const w of WAYPOINTS) {
-    const d = (w.x - x) ** 2 + (w.y - y) ** 2;
-    if (d < bestD) {
-      bestD = d;
-      best = w;
-    }
-  }
-  return best.id;
-}
-
-/** Car-centre x range of the tunnel room at height `y` that contains `x` (for the turtles' final approach). */
-export function roomBoundsAt(x: number, y: number): { x0: number; x1: number } | null {
-  for (const f of FLOORS) {
-    if (f.y !== y + CAR.halfH) continue;
-    if (x < f.x0 + CAR.halfW - 0.01 || x > f.x1 - CAR.halfW + 0.01) continue;
-    return { x0: f.x0 + CAR.halfW, x1: f.x1 - CAR.halfW };
-  }
-  return null;
-}
-
-/** Moves `cur` toward `target` by at most `maxStep` (never overshoots). */
-export function stepToward(cur: number, target: number, maxStep: number): number {
-  if (Math.abs(target - cur) <= maxStep) return target;
-  return cur + Math.sign(target - cur) * maxStep;
-}
-
-/** BFS shortest path on the turtle waypoint graph; returns node ids from `from` to `to` (inclusive) or null. */
-export function shortestWaypointPath(graph: Map<string, WaypointStep[]>, from: string, to: string): string[] | null {
-  if (from === to) return [from];
-  const prev = new Map<string, string>();
-  const queue: string[] = [from];
-  const seen = new Set<string>([from]);
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    for (const step of graph.get(cur) ?? []) {
-      if (seen.has(step.to)) continue;
-      seen.add(step.to);
-      prev.set(step.to, cur);
-      if (step.to === to) {
-        const path = [to];
-        let n = to;
-        while (n !== from) {
-          n = prev.get(n)!;
-          path.push(n);
-        }
-        return path.reverse();
-      }
-      queue.push(step.to);
-    }
-  }
-  return null;
-}
+export const STARTS: Record<Side, StartSpec> = {
+  left: { col: 3, row: 5, x: laneX(3), y: laneY(5), dir: 'right' },
+  right: { col: 4, row: 5, x: laneX(4), y: laneY(5), dir: 'left' },
+};
 
 export interface TurtleStart {
   id: string;
   name: string;
   color: number;
-  node: string;
+  col: number;
+  row: number;
   x: number;
   y: number;
 }
 
-/** Three evil turtle karts, all away from the start chamber (x 560/720 on level D). */
+/** Three evil turtle karts, spawned 7+ cell moves away from the heroes' bottom-centre start. */
 export const TURTLE_STARTS: readonly TurtleStart[] = [
-  { id: 't1', name: 'SPIKE', color: 0xe23b3b, node: 'd1', x: 80, y: FLOOR_D - CAR.halfH },
-  { id: 't2', name: 'SHELLBY', color: 0x8a52d9, node: 'd10', x: 1210, y: FLOOR_D - CAR.halfH },
-  { id: 't3', name: 'SNAP', color: 0x2e9e5e, node: 'b4', x: 700, y: FLOOR_B - CAR.halfH },
+  { id: 't1', name: 'SPIKE', color: 0xe23b3b, col: 1, row: 1, x: laneX(1), y: laneY(1) },
+  { id: 't2', name: 'SHELLBY', color: 0x8a52d9, col: 7, row: 2, x: laneX(7), y: laneY(2) },
+  { id: 't3', name: 'SNAP', color: 0x2e9e5e, col: 3, row: 1, x: laneX(3), y: laneY(1) },
 ];
+
+/** Minimum number of cell moves from the nearest start to the nearest / second / farthest exit. */
+export const EXIT_MIN_DISTANCES = { nearest: 10, second: 14, farthest: 18 } as const;
+
+export function exitDistanceStats(): { sorted: number[]; byId: Record<string, number> } {
+  const fromLeft = bfsDistances(STARTS.left.col, STARTS.left.row);
+  const fromRight = bfsDistances(STARTS.right.col, STARTS.right.row);
+  const byId: Record<string, number> = {};
+  for (const e of EXITS) byId[e.id] = Math.min(fromLeft[e.row]![e.col]!, fromRight[e.row]![e.col]!);
+  return { sorted: Object.values(byId).sort((a, b) => a - b), byId };
+}
+
+/** Human-readable maze problems; empty array means the fixed 8 x 6 maze is valid. */
+export function validateMaze(): string[] {
+  const issues: string[] = [];
+  if (MAZE_H.length !== ROWS) issues.push(`MAZE_H must have ${ROWS} rows`);
+  if (MAZE_V.length !== ROWS - 1) issues.push(`MAZE_V must have ${ROWS - 1} rows`);
+  for (let r = 0; r < ROWS; r += 1) {
+    if ((MAZE_H[r] ?? '').length !== COLS - 1) issues.push(`MAZE_H[${r}] must have ${COLS - 1} chars`);
+    if ((MAZE_H[r] ?? '').replace(/[01]/g, '').length > 0) issues.push(`MAZE_H[${r}] has non-binary chars`);
+  }
+  for (let r = 0; r < ROWS - 1; r += 1) {
+    if ((MAZE_V[r] ?? '').length !== COLS) issues.push(`MAZE_V[${r}] must have ${COLS} chars`);
+    if ((MAZE_V[r] ?? '').replace(/[01]/g, '').length > 0) issues.push(`MAZE_V[${r}] has non-binary chars`);
+  }
+  if (issues.length > 0) return issues;
+
+  // connectivity: every cell reachable
+  const dist = bfsDistances(0, 0);
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      if (!Number.isFinite(dist[r]![c]!)) issues.push(`cell (${c},${r}) is isolated`);
+    }
+  }
+  // edges / loops / dead ends
+  const edges = openEdgeCount();
+  const loops = edges - (COLS * ROWS - 1);
+  if (loops < 3 || loops > 6) issues.push(`expected 3..6 loops, got ${loops} (${edges} edges)`);
+  const deadEnds = deadEndCells();
+  if (deadEnds.length < 8) issues.push(`expected at least 8 dead ends, got ${deadEnds.length}`);
+
+  // starts: bottom row, near centre, distinct, connected to the maze
+  for (const side of SIDES) {
+    const s = STARTS[side];
+    if (s.row !== ROWS - 1) issues.push(`start ${side} is not on the bottom row`);
+    if (Math.abs(s.col - (COLS - 1) / 2) > 1.5) issues.push(`start ${side} is not near the centre`);
+    if (!inGrid(s.col, s.row)) issues.push(`start ${side} is outside the grid`);
+    if (s.x !== laneX(s.col) || s.y !== laneY(s.row)) issues.push(`start ${side} is not at its lane centre`);
+    if (openMask(s.col, s.row) === 0) issues.push(`start ${side} has no open passage`);
+  }
+  if (STARTS.left.col === STARTS.right.col && STARTS.left.row === STARTS.right.row) issues.push('starts share a cell');
+
+  // exits: exactly 3, all row 0, distinct columns, dead ends, reachable, long journeys from the starts
+  if (EXITS.length !== 3) issues.push(`expected exactly 3 exits, got ${EXITS.length}`);
+  const exitCols = new Set<number>();
+  const exitCells = new Set<string>();
+  for (const e of EXITS) {
+    if (e.row !== 0) issues.push(`exit ${e.id} is not on the top row (row 0)`);
+    if (exitCols.has(e.col)) issues.push(`exit ${e.id} shares column ${e.col}`);
+    exitCols.add(e.col);
+    exitCells.add(`${e.col},${e.row}`);
+    if (e.x !== laneX(e.col) || e.y !== laneY(e.row)) issues.push(`exit ${e.id} is not at its lane centre`);
+    if (popcount(openMask(e.col, e.row)) !== 1) issues.push(`exit ${e.id} is not a dead-end top cell`);
+    if (e.col === STARTS.left.col && e.row === STARTS.left.row) issues.push(`exit ${e.id} sits on a start`);
+    if (e.col === STARTS.right.col && e.row === STARTS.right.row) issues.push(`exit ${e.id} sits on a start`);
+    for (const side of SIDES) {
+      const s = STARTS[side];
+      if (!shortestDirPath(s.col, s.row, e.col, e.row)) issues.push(`exit ${e.id} is unreachable from start ${side}`);
+    }
+  }
+  const stats = exitDistanceStats().sorted;
+  if (stats.length === 3) {
+    if (stats[0]! < EXIT_MIN_DISTANCES.nearest) issues.push(`nearest exit is only ${stats[0]} moves away`);
+    if (stats[1]! < EXIT_MIN_DISTANCES.second) issues.push(`second exit is only ${stats[1]} moves away`);
+    if (stats[2]! < EXIT_MIN_DISTANCES.farthest) issues.push(`farthest exit is only ${stats[2]} moves away`);
+  }
+
+  // pickups: 20..24, in-grid, unique, not on exit/start cells, reachable
+  if (PICKUPS.length < 20 || PICKUPS.length > 24) issues.push(`expected 20..24 pickups, got ${PICKUPS.length}`);
+  const pCells = new Set<string>();
+  for (const p of PICKUPS) {
+    const key = `${p.col},${p.row}`;
+    if (!inGrid(p.col, p.row)) issues.push(`pickup ${p.id} is outside the grid`);
+    if (pCells.has(key)) issues.push(`pickup ${p.id} shares cell ${key}`);
+    pCells.add(key);
+    if (exitCells.has(key)) issues.push(`pickup ${p.id} sits on an exit cell`);
+    for (const side of SIDES) {
+      const s = STARTS[side];
+      if (p.col === s.col && p.row === s.row) issues.push(`pickup ${p.id} sits on start ${side}`);
+    }
+    if (p.x !== laneX(p.col) || p.y !== laneY(p.row)) issues.push(`pickup ${p.id} is not at its lane centre`);
+    if (p.value !== PICKUP_POINTS) issues.push(`pickup ${p.id} has value ${p.value}`);
+    if (!Number.isFinite(dist[p.row]![p.col]!)) issues.push(`pickup ${p.id} is not reachable`);
+  }
+
+  // turtles: valid, distinct, away from the starts, not on exit/start/pickup cells
+  const tCells = new Set<string>();
+  const fromLeft = bfsDistances(STARTS.left.col, STARTS.left.row);
+  const fromRight = bfsDistances(STARTS.right.col, STARTS.right.row);
+  for (const t of TURTLE_STARTS) {
+    const key = `${t.col},${t.row}`;
+    if (!inGrid(t.col, t.row)) issues.push(`turtle ${t.id} is outside the grid`);
+    if (tCells.has(key)) issues.push(`turtle ${t.id} shares spawn cell ${key}`);
+    tCells.add(key);
+    if (exitCells.has(key)) issues.push(`turtle ${t.id} spawns on an exit cell`);
+    if (pCells.has(key)) issues.push(`turtle ${t.id} spawns on a pickup cell`);
+    for (const side of SIDES) {
+      const s = STARTS[side];
+      if (t.col === s.col && t.row === s.row) issues.push(`turtle ${t.id} spawns on start ${side}`);
+    }
+    if (t.x !== laneX(t.col) || t.y !== laneY(t.row)) issues.push(`turtle ${t.id} is not at its lane centre`);
+    const d = Math.min(fromLeft[t.row]![t.col]!, fromRight[t.row]![t.col]!);
+    if (!Number.isFinite(d) || d < 6) issues.push(`turtle ${t.id} spawns too close to the start (${d} moves)`);
+  }
+  if (TURTLE_STARTS.length < 2 || TURTLE_STARTS.length > 3) issues.push(`expected 2..3 turtles, got ${TURTLE_STARTS.length}`);
+
+  // corridor geometry stays inside the view
+  if (laneX(0) - V_LANE_HALF < 0 || laneX(COLS - 1) + V_LANE_HALF > VIEW_W) issues.push('maze lanes leave the view horizontally');
+  if (laneY(0) - LANE_HALF < ROCK_TOP_Y - 4) issues.push('top lanes collide with the surface band');
+  if (laneY(ROWS - 1) + LANE_HALF > VIEW_H) issues.push('bottom lanes leave the view vertically');
+  return issues;
+}
+
+// ---------------------------------------------------------------- grid walker (lane-locked, no jumping)
+
+export interface WalkerState {
+  /** Cell the car is currently leaving (or standing in when idle). */
+  col: number;
+  row: number;
+  /** Pixel position at the lane centre line. */
+  x: number;
+  y: number;
+  /** Current movement direction; null while stopped at a cell centre. */
+  dir: Dir | null;
+  /** Last direction driven (view/facing when idle). */
+  viewDir: Dir;
+  /** Cell being driven into while moving (equals col/row when idle). */
+  nextCol: number;
+  nextRow: number;
+  /** 0..1 progress from (col,row) centre to (nextCol,nextRow) centre. */
+  progress: number;
+  /** Buffered / held desired direction. */
+  want: Dir | null;
+  /** Remaining lifetime of `want` (ms); refreshed by `pressWalkerDir`. */
+  wantTtlMs: number;
+}
+
+export interface WalkerStepInfo {
+  arrived: boolean;
+  started: boolean;
+  turned: boolean;
+  reversed: boolean;
+  stopped: boolean;
+}
+
+/** Chooses the next direction at a cell centre (turtles). `null` stops the walker at the centre. */
+export type WalkerChooser = (state: WalkerState, col: number, row: number) => Dir | null;
+
+export const WALKER_IDLE_INFO: WalkerStepInfo = { arrived: false, started: false, turned: false, reversed: false, stopped: false };
+
+export function createWalker(col: number, row: number, viewDir: Dir = 'right'): WalkerState {
+  const c = cellCenter(col, row);
+  return { col, row, x: c.x, y: c.y, dir: null, viewDir, nextCol: col, nextRow: row, progress: 0, want: null, wantTtlMs: 0 };
+}
+
+/** Queues a desired direction (held keys call this every frame; a tap stays buffered for TURN_BUFFER_MS). */
+export function pressWalkerDir(state: WalkerState, dir: Dir | null): void {
+  if (!dir) return;
+  state.want = dir;
+  state.wantTtlMs = TURN_BUFFER_MS;
+}
+
+function startSegment(state: WalkerState, dir: Dir): void {
+  const n = cellInDir(state.col, state.row, dir);
+  state.dir = dir;
+  state.viewDir = dir;
+  state.nextCol = n.col;
+  state.nextRow = n.row;
+  state.progress = 0;
+}
+
+/** Instant reversal in the middle of a lane (players only): swaps the segment endpoints, position unchanged. */
+export function reverseWalker(state: WalkerState): boolean {
+  if (!state.dir || state.progress <= 0) return false;
+  const oc = state.col;
+  const or = state.row;
+  state.col = state.nextCol;
+  state.row = state.nextRow;
+  state.nextCol = oc;
+  state.nextRow = or;
+  state.progress = 1 - state.progress;
+  state.dir = oppositeDir(state.dir);
+  state.viewDir = state.dir;
+  return true;
+}
+
+function syncWalkerXY(state: WalkerState): void {
+  const from = cellCenter(state.col, state.row);
+  if (!state.dir) {
+    state.nextCol = state.col;
+    state.nextRow = state.row;
+    state.progress = 0;
+    state.x = from.x;
+    state.y = from.y;
+    return;
+  }
+  const to = cellCenter(state.nextCol, state.nextRow);
+  state.x = from.x + (to.x - from.x) * state.progress;
+  state.y = from.y + (to.y - from.y) * state.progress;
+}
+
+function pickNextDir(state: WalkerState, mask: number, choose?: WalkerChooser): Dir | null {
+  if (choose) {
+    const wanted = choose(state, state.col, state.row);
+    return wanted && canMove(mask, wanted) ? wanted : null;
+  }
+  if (state.want && canMove(mask, state.want)) return state.want;
+  if (state.dir && canMove(mask, state.dir)) return state.dir;
+  return null;
+}
+
+/**
+ * Advances a lane-locked car by `speed * dtMs / 1000` px along maze lanes. Pure and shared by heroes
+ * and turtles. Rules:
+ * - movement is always centre-to-centre along an open passage (no diagonals, no off-lane drift);
+ * - at each cell centre a held/buffered direction (`want`) is taken when that passage is open,
+ *   otherwise the current direction continues, otherwise the car stops exactly at the centre;
+ * - a player can reverse instantly in the middle of a lane when `want` is the opposite direction;
+ * - a perpendicular direction pressed within CORNER_SNAP_PX after leaving a centre snaps back and
+ *   turns there (forgiving late cornering); `choose` (turtles) decides the direction at every centre
+ *   and stops the car when it returns null.
+ */
+export function stepWalker(state: WalkerState, speed: number, dtMs: number, choose?: WalkerChooser): WalkerStepInfo {
+  const info: WalkerStepInfo = { arrived: false, started: false, turned: false, reversed: false, stopped: false };
+  const dt = Math.max(0, Math.min(dtMs, 250));
+  if (state.wantTtlMs > 0) {
+    state.wantTtlMs = Math.max(0, state.wantTtlMs - dt);
+    if (state.wantTtlMs === 0) state.want = null;
+  }
+  let budget = (Math.max(0, speed) * dt) / 1000;
+  if (budget <= 0) {
+    syncWalkerXY(state);
+    return info;
+  }
+  if (!choose && state.dir && state.progress > 0 && state.want === oppositeDir(state.dir)) {
+    reverseWalker(state);
+    info.reversed = true;
+  }
+  // Late corner: a perpendicular direction pressed just after leaving a centre snaps back to that
+  // centre and takes the open side passage (Pac-Man-style forgiveness for turns pressed a bit late).
+  if (
+    !choose &&
+    state.dir &&
+    state.want &&
+    state.want !== state.dir &&
+    state.want !== oppositeDir(state.dir) &&
+    state.progress > 0 &&
+    state.progress * laneLen(state.dir) <= CORNER_SNAP_PX &&
+    canMove(openMask(state.col, state.row), state.want)
+  ) {
+    state.progress = 0;
+    startSegment(state, state.want);
+    info.turned = true;
+  }
+  for (let guard = 0; guard < 4; guard += 1) {
+    if (!state.dir) {
+      const mask = openMask(state.col, state.row);
+      const nd = pickNextDir(state, mask, choose);
+      if (!nd) {
+        info.stopped = true;
+        break;
+      }
+      startSegment(state, nd);
+      info.started = true;
+    }
+    const dir = state.dir!;
+    const len = laneLen(dir);
+    const cur = state.progress * len;
+    const nextPos = cur + budget;
+    if (nextPos < len) {
+      state.progress = nextPos / len;
+      budget = 0;
+      break;
+    }
+    budget = nextPos - len;
+    state.col = state.nextCol;
+    state.row = state.nextRow;
+    state.nextCol = state.col;
+    state.nextRow = state.row;
+    state.progress = 0;
+    info.arrived = true;
+    const mask = openMask(state.col, state.row);
+    const nd = pickNextDir(state, mask, choose);
+    if (!nd) {
+      state.dir = null;
+      info.stopped = true;
+      budget = 0;
+      break;
+    }
+    if (nd !== dir) info.turned = true;
+    startSegment(state, nd);
+    if (budget <= 0) break;
+  }
+  syncWalkerXY(state);
+  return info;
+}
+
+// ---------------------------------------------------------------- buffered fresh-press taps (scene input)
+
+/**
+ * Per-side pending-tap state for `stepBufferedWalker`: a fresh key press (not a key repeat) gets
+ * priority over still-held keys for TURN_BUFFER_MS, survives keyup, and is replaced by the next fresh
+ * press. After a tap executes, the still-held fallback is locked out until the next cell centre/stop
+ * so an old held key cannot snap the car back mid-lane (it takes over at the next intersection).
+ */
+export interface TapBuffer {
+  /** Pending tapped direction, or null when nothing is buffered. */
+  dir: Dir | null;
+  /** Remaining priority lifetime in ms (0 = inactive). */
+  ttlMs: number;
+  /** When true, the held-key fallback is suppressed until the next cell centre or stop. */
+  heldLocked: boolean;
+}
+
+export function createTapBuffer(): TapBuffer {
+  return { dir: null, ttlMs: 0, heldLocked: false };
+}
+
+/** Records a fresh key press: replaces any pending tap and re-arms the 160 ms priority window. Keyup never cancels it. */
+export function bufferTap(tap: TapBuffer, dir: Dir, ttlMs: number = TURN_BUFFER_MS): void {
+  tap.dir = dir;
+  tap.ttlMs = Math.max(0, ttlMs);
+  tap.heldLocked = false;
+}
+
+/** Clears all pending/locked input state (pause, blur, round reset, shutdown). */
+export function clearTapBuffer(tap: TapBuffer): void {
+  tap.dir = null;
+  tap.ttlMs = 0;
+  tap.heldLocked = false;
+}
+
+/** True when a step is about to reach/stop at the walker's next cell centre (clamped dt like stepWalker). */
+function willReachCentre(state: WalkerState, speed: number, dtMs: number): boolean {
+  if (!state.dir) return true;
+  const dt = Math.max(0, Math.min(dtMs, 250));
+  const travel = (Math.max(0, speed) * dt) / 1000;
+  return (1 - state.progress) * laneLen(state.dir) <= travel + 1e-6;
+}
+
+/**
+ * Scene-side player step: wraps `stepWalker` with the pending-tap priority buffer.
+ * - While a fresh tap is pending (ttl > 0) its direction drives `want`, even while another key is
+ *   still held and even after the tapped key was released.
+ * - Otherwise the held-key fallback (`heldDir`, from `pickDirFromHeld`) drives `want`; after a tap
+ *   executes it stays locked out mid-lane and is re-armed on the frame that reaches the next centre
+ *   (or when stopped), so the car finishes the tapped segment before held fallback takes over.
+ * - The tap clears as soon as the walker starts/turns/reverses into it or is already driving in it;
+ *   otherwise it expires after its TTL. Keyup does not call anything here.
+ */
+export function stepBufferedWalker(
+  state: WalkerState,
+  tap: TapBuffer,
+  heldDir: Dir | null,
+  speed: number,
+  dtMs: number,
+): WalkerStepInfo {
+  const dt = Math.max(0, Math.min(dtMs, 250));
+  const pending = tap.dir !== null && tap.ttlMs > 0;
+  let want: Dir | null = null;
+  if (pending) {
+    want = tap.dir;
+  } else {
+    if (tap.ttlMs <= 0) tap.dir = null;
+    if (!tap.heldLocked || willReachCentre(state, speed, dtMs)) want = heldDir;
+  }
+  if (want) pressWalkerDir(state, want);
+  const info = stepWalker(state, speed, dtMs);
+  if (pending && tap.dir !== null) {
+    const tapped = tap.dir;
+    const executed = info.started || info.turned || info.reversed || (state.dir !== null && state.dir === tapped);
+    if (executed) {
+      tap.dir = null;
+      tap.ttlMs = 0;
+      tap.heldLocked = true;
+      return info;
+    }
+    tap.ttlMs = Math.max(0, tap.ttlMs - dt);
+    if (tap.ttlMs === 0) tap.dir = null;
+  }
+  if (!pending && (info.arrived || info.stopped || state.dir === null)) {
+    tap.heldLocked = false;
+  }
+  return info;
+}
+
+/** View kind for the car's current/last movement direction ('side' | 'rear' | 'front'). */
+export function walkerView(state: Pick<WalkerState, 'viewDir'>): ViewKind {
+  return viewForDir(state.viewDir);
+}
+
+/** Side-view facing for the car's current/last movement direction (rear/front views are symmetric). */
+export function walkerFacing(state: Pick<WalkerState, 'viewDir'>): Facing {
+  return facingForDir(state.viewDir);
+}
+
+export function walkerMoving(state: Pick<WalkerState, 'dir'>): boolean {
+  return state.dir !== null;
+}
+
+export function distBetween(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+/** Contact check: centre distance under CONTACT_DIST px. */
+export function walkersInContact(a: Pick<WalkerState, 'x' | 'y'>, b: Pick<WalkerState, 'x' | 'y'>): boolean {
+  return distBetween(a.x, a.y, b.x, b.y) <= CONTACT_DIST;
+}
 
 // ---------------------------------------------------------------- pure helpers: contact, wait, pickups
 
@@ -542,145 +912,6 @@ export interface ScorePair {
 export function collectPickupScore(score: ScorePair, value: number = PICKUP_POINTS): { round: number; total: number; gained: number } {
   const gained = Math.max(0, Math.floor(value));
   return { round: score.round + gained, total: score.total + gained, gained };
-}
-
-// ---------------------------------------------------------------- pure car physics
-
-export interface CarState {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  grounded: boolean;
-  facing: Facing;
-  coyoteMs: number;
-  jumpBufferMs: number;
-}
-
-export interface CarInput {
-  move: -1 | 0 | 1;
-  /** True only on the frame the jump key went down (edge) — holding never auto-hops. */
-  jump: boolean;
-}
-
-export interface CarStepInfo {
-  jumped: boolean;
-  landed: boolean;
-  hitWall: boolean;
-}
-
-export function makeCarState(x: number, y: number, facing: Facing = 1): CarState {
-  return { x, y, vx: 0, vy: 0, grounded: false, facing, coyoteMs: 0, jumpBufferMs: 0 };
-}
-
-const PHYSICS_SUBSTEP_MS = 8;
-
-/**
- * Advances one car by `dtMs` using fixed <= 8 ms substeps (no tunnelling, deterministic).
- * Mutates `car` in place and returns what happened. Axis-separated AABB collision against `solids`.
- */
-export function stepCar(car: CarState, dtMs: number, input: CarInput, solids: readonly Rect[] = SOLIDS): CarStepInfo {
-  const info: CarStepInfo = { jumped: false, landed: false, hitWall: false };
-  const total = Math.max(0, Math.min(dtMs, 100));
-  if (total <= 0) return info;
-  const steps = Math.max(1, Math.ceil(total / PHYSICS_SUBSTEP_MS));
-  const dt = total / steps / 1000;
-  if (input.jump) car.jumpBufferMs = CAR.jumpBufferMs;
-
-  for (let i = 0; i < steps; i += 1) {
-    // horizontal acceleration / friction
-    const dir = input.move;
-    if (dir !== 0) {
-      car.facing = dir;
-      const target = dir * CAR.maxSpeed;
-      const opposing = car.vx * dir < 0;
-      const rate = opposing ? CAR.brakeDecel : car.grounded ? CAR.accel : CAR.airAccel;
-      car.vx = car.vx < target ? Math.min(target, car.vx + rate * dt) : Math.max(target, car.vx - rate * dt);
-    } else {
-      const drag = car.grounded ? CAR.friction : CAR.airDrag;
-      car.vx = car.vx > 0 ? Math.max(0, car.vx - drag * dt) : Math.min(0, car.vx + drag * dt);
-    }
-
-    // jump (buffered + coyote) — only the press edge requested this substep
-    if (car.jumpBufferMs > 0) {
-      if (car.grounded || car.coyoteMs > 0) {
-        car.vy = -CAR.jumpVel;
-        car.grounded = false;
-        car.coyoteMs = 0;
-        car.jumpBufferMs = 0;
-        info.jumped = true;
-      } else if (i === 0) {
-        car.jumpBufferMs = Math.max(0, car.jumpBufferMs - dt * 1000);
-      }
-    }
-
-    // gravity
-    car.vy = Math.min(CAR.maxFall, car.vy + CAR.gravity * dt);
-
-    // X axis
-    car.x += car.vx * dt;
-    if (car.x < CAR_BOUNDS.minX) {
-      car.x = CAR_BOUNDS.minX;
-      car.vx = 0;
-      info.hitWall = true;
-    } else if (car.x > CAR_BOUNDS.maxX) {
-      car.x = CAR_BOUNDS.maxX;
-      car.vx = 0;
-      info.hitWall = true;
-    }
-    for (const s of solids) {
-      if (!aabbHit(car.x, car.y, s)) continue;
-      if (car.vx > 0) car.x = s.x - CAR.halfW;
-      else if (car.vx < 0) car.x = s.x + s.w + CAR.halfW;
-      else car.x = car.x < s.x + s.w / 2 ? s.x - CAR.halfW : s.x + s.w + CAR.halfW;
-      car.vx = 0;
-      info.hitWall = true;
-    }
-
-    // Y axis
-    const wasGrounded = car.grounded;
-    car.grounded = false;
-    car.y += car.vy * dt;
-    for (const s of solids) {
-      if (!aabbHit(car.x, car.y, s)) continue;
-      if (car.vy >= 0) {
-        car.y = s.y - CAR.halfH;
-        car.vy = 0;
-        car.grounded = true;
-        if (!wasGrounded) info.landed = true;
-      } else {
-        car.y = s.y + s.h + CAR.halfH;
-        car.vy = 0;
-      }
-    }
-
-    if (car.grounded) car.coyoteMs = CAR.coyoteMs;
-    else car.coyoteMs = Math.max(0, car.coyoteMs - dt * 1000);
-  }
-  return info;
-}
-
-function aabbHit(x: number, y: number, s: Rect): boolean {
-  return x - CAR.halfW < s.x + s.w && x + CAR.halfW > s.x && y - CAR.halfH < s.y + s.h && y + CAR.halfH > s.y;
-}
-
-/** True when any part of the car box touches the rect. */
-export function carTouchesRect(car: Pick<CarState, 'x' | 'y'>, rect: Rect): boolean {
-  return rectsOverlap(carBox(car.x, car.y), rect);
-}
-
-/** True when a car of the given box overlaps a pickup (circle approximated by its 26x26 box). */
-export function carTouchesPickup(car: Pick<CarState, 'x' | 'y'>, pickup: Pick<PickupSpec, 'x' | 'y'>): boolean {
-  return rectsOverlap(carBox(car.x, car.y), {
-    x: pickup.x - PICKUP_HALF,
-    y: pickup.y - PICKUP_HALF,
-    w: PICKUP_HALF * 2,
-    h: PICKUP_HALF * 2,
-  });
-}
-
-export function exitTouched(car: Pick<CarState, 'x' | 'y'>, exit: Pick<ExitSpec, 'rect'>): boolean {
-  return carTouchesRect(car, exit.rect);
 }
 
 // ---------------------------------------------------------------- round & match rules (pure)
@@ -854,274 +1085,6 @@ export function matchFinishReason(state: MatchState, leftName: string, rightName
   return 'Draw — levels on rounds and points';
 }
 
-// ---------------------------------------------------------------- reachability planner (pure, used by tests)
-
-export interface Platform {
-  id: string;
-  x0: number;
-  x1: number;
-  y: number;
-  kind: 'floor';
-  level: Level;
-}
-
-export const PLATFORMS: readonly Platform[] = FLOORS.map((f) => ({ id: f.id, x0: f.x0, x1: f.x1, y: f.y, kind: 'floor' as const, level: f.level }));
-
-export function getPlatform(id: string): Platform | undefined {
-  return PLATFORMS.find((p) => p.id === id);
-}
-
-export function platformGap(a: Pick<Platform, 'x0' | 'x1'>, b: Pick<Platform, 'x0' | 'x1'>): number {
-  return Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1));
-}
-
-/**
- * Analytic hop check using the real car constants: `rise` is how much higher the target is (px,
- * positive = up), `gap` the horizontal gap between the two platform spans and `capRise` the highest
- * rise the ceiling above the jump allows (Infinity when jumping up through an open hatch).
- * A 10% safety margin is kept on speed and 2*CAR.halfW + 10 px of body travel is required.
- */
-export function hopFeasible(rise: number, gap: number, capRise: number = Infinity): boolean {
-  if (rise > MAX_JUMP_RISE_PX || rise > capRise) return false;
-  const needed = gap + 2 * CAR.halfW + 10;
-  const g = CAR.gravity;
-  const v = CAR.jumpVel;
-  if (rise > 0) {
-    const disc = v * v - 2 * g * rise;
-    if (disc <= 0) return false;
-    const window = (2 * Math.sqrt(disc)) / g;
-    return needed <= CAR.maxSpeed * window * 0.9;
-  }
-  // same level or lower: airtime is capped by the ceiling if the jump cannot reach its natural apex
-  const apex = (v * v) / (2 * g);
-  if (apex <= capRise) {
-    const t = (v + Math.sqrt(v * v - 2 * g * rise)) / g;
-    return needed <= CAR.maxSpeed * t * 0.9;
-  }
-  const c = capRise;
-  const disc = Math.max(0, v * v - 2 * g * c);
-  const tUp = (v - Math.sqrt(disc)) / g;
-  const tDown = Math.sqrt((2 * Math.max(0, c - rise)) / g);
-  return needed <= CAR.maxSpeed * (tUp + tDown) * 0.9;
-}
-
-/** Ceiling-capped hop rise inside a tunnel on the given level (clear height minus car height). */
-export function corridorCapRise(level: Level): number {
-  const clear = level === 'A' ? 120 : 104;
-  return clear - CAR.height;
-}
-
-/** Platform a car lands on when it drives off `side` of `from` and falls (highest overlapping top below). */
-export function dropLandingPlatform(from: Platform, side: 'left' | 'right'): string | null {
-  const edge = side === 'left' ? from.x0 : from.x1;
-  const cx = side === 'left' ? edge - 30 : edge + 30;
-  if (cx < CAR_BOUNDS.minX || cx > CAR_BOUNDS.maxX) return null;
-  let best: Platform | null = null;
-  for (const p of PLATFORMS) {
-    if (p === from || p.y <= from.y + 1) continue;
-    // require at least 6 px of the car's 52 px body over the platform
-    if (cx + CAR.halfW >= p.x0 + 6 && cx - CAR.halfW <= p.x1 - 6) {
-      if (!best || p.y < best.y) best = p;
-    }
-  }
-  return best ? best.id : null;
-}
-
-/**
- * True when a car on `lower` can jump up through a hatch in the upper slab and land in `upper`:
- * the hatch must touch one of `upper`'s edges and its 100 px column must sit over `lower`'s floor
- * (car centre window [h0+26, h1-26] inside `lower`). The rise is LEVEL_RISE with full apex headroom.
- */
-export function hatchClimb(lower: Platform, upper: Platform): boolean {
-  if (upper.y >= lower.y) return false;
-  if (lower.y - upper.y !== LEVEL_RISE) return false;
-  for (const h of HATCHES) {
-    if (h.y !== upper.y) continue;
-    const touchesEdge = h.x0 === upper.x1 || h.x1 === upper.x0;
-    if (!touchesEdge) continue;
-    const colStart = h.x0 + CAR.halfW;
-    const colEnd = h.x1 - CAR.halfW;
-    if (colEnd - colStart < CAR.halfW) continue; // standing window must be at least one car half wide
-    if (colStart < lower.x0 - 0.01 || colEnd > lower.x1 + 0.01) continue;
-    if (hopFeasible(lower.y - upper.y, 0)) return true;
-  }
-  return false;
-}
-
-/**
- * Directed platform graph: up through hatches touching the upper room (`hatchClimb`), drops off
- * either edge, and same-level hops when the tunnel ceiling allows them (it never does for the 100 px
- * hatches, which `hopFeasible(0, 100, corridorCapRise(level))` rejects).
- */
-export function buildPlatformGraph(): Map<string, Set<string>> {
-  const adj = new Map<string, Set<string>>();
-  for (const p of PLATFORMS) adj.set(p.id, new Set());
-  for (const p of PLATFORMS) {
-    for (const side of ['left', 'right'] as const) {
-      const t = dropLandingPlatform(p, side);
-      if (t) adj.get(p.id)!.add(t);
-    }
-    for (const q of PLATFORMS) {
-      if (p === q) continue;
-      if (q.y < p.y && hatchClimb(p, q)) adj.get(p.id)!.add(q.id);
-      if (q.y === p.y && hopFeasible(0, platformGap(p, q), corridorCapRise(p.level))) adj.get(p.id)!.add(q.id);
-    }
-  }
-  return adj;
-}
-
-export function reachablePlatforms(startId: string, adj: Map<string, Set<string>> = buildPlatformGraph()): Set<string> {
-  const seen = new Set<string>([startId]);
-  const queue = [startId];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    for (const next of adj.get(cur) ?? []) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      queue.push(next);
-    }
-  }
-  return seen;
-}
-
-/** Human-readable maze problems; empty array means the fixed maze is valid. */
-export function validateMaze(): string[] {
-  const issues: string[] = [];
-  const graph = buildPlatformGraph();
-  const fromStart = reachablePlatforms('D', graph);
-
-  if (EXITS.length < 3) issues.push(`expected at least 3 exits, got ${EXITS.length}`);
-  if (PICKUPS.length < 12 || PICKUPS.length > 18) issues.push(`expected 12..18 pickups, got ${PICKUPS.length}`);
-
-  for (const p of PLATFORMS) {
-    if (!fromStart.has(p.id)) issues.push(`platform ${p.id} is not reachable from the start floor D`);
-  }
-
-  // hatches: 100 px wide, inside the rock frame, non-overlapping per level
-  for (const level of ['A', 'B', 'C'] as const) {
-    const y = level === 'A' ? FLOOR_A : level === 'B' ? FLOOR_B : FLOOR_C;
-    const holes = HATCHES.filter((h) => h.level === level).sort((a, b) => a.x0 - b.x0);
-    let prevEnd = WALL_L;
-    for (const h of holes) {
-      if (h.x1 - h.x0 !== HATCH_W) issues.push(`hatch ${h.id} is not ${HATCH_W} px wide`);
-      if (h.x0 < prevEnd) issues.push(`hatch ${h.id} overlaps the previous hatch or leaves the rock frame`);
-      if (h.x0 % CELL !== 0 || (h.x1) % CELL !== 0) issues.push(`hatch ${h.id} is off the ${CELL} px grid`);
-      if (h.y !== y) issues.push(`hatch ${h.id} is not on its level slab`);
-      prevEnd = h.x1;
-    }
-    if (prevEnd > WALL_R) issues.push(`level ${level} hatches leave the rock frame`);
-  }
-  for (const f of FLOORS) {
-    const leftHatch = HATCHES.some((h) => h.y === f.y && h.x1 === f.x0);
-    const rightHatch = HATCHES.some((h) => h.y === f.y && h.x0 === f.x1);
-    if (f.x0 !== WALL_L && !leftHatch) issues.push(`room ${f.id} left edge is not a hatch`);
-    if (f.x1 !== WALL_R && !rightHatch) issues.push(`room ${f.id} right edge is not a hatch`);
-    if (f.x1 - f.x0 < 100) issues.push(`room ${f.id} is narrower than a car standing window`);
-    if (f.x0 % CELL !== 0 || f.x1 % CELL !== 0 || f.y % CELL !== 0) issues.push(`room ${f.id} is off the ${CELL} px grid`);
-    for (const h of HATCHES) if (h.y === f.y && h.x0 < f.x1 && h.x1 > f.x0) issues.push(`room ${f.id} overlaps hatch ${h.id}`);
-  }
-
-  // exits: inside the underground box, resting on their room, reachable, not overlapping each other or a hatch
-  for (let i = 0; i < EXITS.length; i += 1) {
-    const e = EXITS[i]!;
-    const r = e.rect;
-    if (r.x < WALL_L || r.x + r.w > WALL_R || r.y < ROCK_TOP_Y || r.y + r.h !== e.y) {
-      issues.push(`exit ${e.id} rect is out of bounds or not resting on its floor`);
-    }
-    const room = getPlatform(e.room);
-    const under = !!room && room.y === e.y && room.x0 <= r.x && room.x1 >= r.x + r.w;
-    if (!under || !room || !fromStart.has(room.id)) issues.push(`exit ${e.id} does not stand on a reachable room`);
-    if (e.surfaceX < 100 || e.surfaceX > VIEW_W - 100) issues.push(`exit ${e.id} surface position out of range`);
-    for (const h of HATCHES) if (h.y === e.y && rectsOverlap(r, { x: h.x0, y: h.y, w: h.x1 - h.x0, h: 40 })) issues.push(`exit ${e.id} overlaps hatch ${h.id}`);
-    for (let j = i + 1; j < EXITS.length; j += 1) {
-      if (rectsOverlap(r, EXITS[j]!.rect)) issues.push(`exits ${e.id} and ${EXITS[j]!.id} overlap`);
-    }
-  }
-
-  // pickups: supported by a reachable room at the documented lift, clear of exit trigger rects
-  const ids = new Set<string>();
-  for (const p of PICKUPS) {
-    if (ids.has(p.id)) issues.push(`duplicate pickup id ${p.id}`);
-    ids.add(p.id);
-    const plat = getPlatform(p.platform);
-    if (!plat) {
-      issues.push(`pickup ${p.id} references unknown platform ${p.platform}`);
-      continue;
-    }
-    if (!fromStart.has(plat.id)) issues.push(`pickup ${p.id} sits on unreachable platform ${p.platform}`);
-    const lift = plat.y - p.y;
-    if (lift !== (p.air ? AIR_PICKUP_LIFT : FLOOR_PICKUP_LIFT)) issues.push(`pickup ${p.id} is ${lift}px above ${p.platform}`);
-    if (p.x < plat.x0 + 10 || p.x > plat.x1 - 10) issues.push(`pickup ${p.id} is not over its platform`);
-    if (p.x < WALL_L + PICKUP_HALF || p.x > WALL_R - PICKUP_HALF) issues.push(`pickup ${p.id} is out of bounds`);
-    // air pickups must be reachable under the tunnel ceiling: rise needed (26 px) within the capped hop
-    if (p.air && corridorCapRise(plat.level) < 34) issues.push(`air pickup ${p.id} cannot be reached under the ceiling`);
-    // a car collecting the pickup must not also touch an exit pipe
-    const collectBox = carBox(p.x, p.y + (p.air ? 0 : FLOOR_PICKUP_LIFT - CAR.halfH));
-    for (const e of EXITS) {
-      if (rectsOverlap(collectBox, e.rect)) issues.push(`pickup ${p.id} overlaps exit ${e.id}`);
-    }
-  }
-
-  // starts: inside the start chamber, on the D floor, clear of solids and exits
-  for (const side of SIDES) {
-    const s = STARTS[side];
-    if (s.x < 440 || s.x > 840) issues.push(`start ${side} is outside the start chamber`);
-    if (s.y + CAR.halfH !== FLOOR_D) issues.push(`start ${side} is not standing on the D floor`);
-    if (SOLIDS.some((r) => rectsOverlap(carBox(s.x, s.y), r))) issues.push(`start ${side} overlaps a solid`);
-    if (EXITS.some((e) => exitTouched(s, e))) issues.push(`start ${side} already touches an exit`);
-  }
-  if (STARTS.left.x >= STARTS.right.x) issues.push('P1 must start left of P2');
-
-  // solids inside the view
-  for (const s of SOLIDS) {
-    if (s.x < 0 || s.y < 0 || s.x + s.w > VIEW_W || s.y + s.h > VIEW_H) issues.push('solid outside view bounds');
-  }
-
-  // waypoint graph: unique ids, every node free and inside bounds, connected, edges plausible
-  const wIds = new Set<string>();
-  for (const w of WAYPOINTS) {
-    if (wIds.has(w.id)) issues.push(`duplicate waypoint ${w.id}`);
-    wIds.add(w.id);
-    if (w.x < CAR_BOUNDS.minX || w.x > CAR_BOUNDS.maxX || w.y < CAR_BOUNDS.minY || w.y > CAR_BOUNDS.maxY) {
-      issues.push(`waypoint ${w.id} is out of bounds`);
-    }
-    if (SOLIDS.some((r) => rectsOverlap(carBox(w.x, w.y), r))) issues.push(`waypoint ${w.id} overlaps a solid`);
-  }
-  for (const e of WAYPOINT_EDGES) {
-    const a = WAYPOINTS.find((w) => w.id === e.a);
-    const b = WAYPOINTS.find((w) => w.id === e.b);
-    if (!a || !b || !wIds.has(e.a) || !wIds.has(e.b)) {
-      issues.push(`waypoint edge ${e.a}->${e.b} references a missing node`);
-      continue;
-    }
-    const dx = Math.abs(a.x - b.x);
-    const dy = Math.abs(a.y - b.y);
-    if (e.kind === 'drive' && dy > 0.5) issues.push(`drive edge ${e.a}-${e.b} is not level`);
-    if (dx > 180) issues.push(`waypoint edge ${e.a}-${e.b} is too long for one hop (${dx}px)`);
-    if (e.kind === 'hop' && Math.abs(dy - LEVEL_RISE) > 0.5) issues.push(`hop edge ${e.a}-${e.b} is not a ${LEVEL_RISE} px hatch hop (${dy}px)`);
-  }
-  const wg = buildWaypointGraph();
-  const root = WAYPOINTS[0]!.id;
-  for (const w of WAYPOINTS) {
-    if (!shortestWaypointPath(wg, root, w.id)) issues.push(`waypoint ${w.id} is unreachable from ${root}`);
-  }
-  for (const t of TURTLE_STARTS) {
-    const startWp = getWaypoint(t.node);
-    if (!startWp) {
-      issues.push(`turtle ${t.id} has unknown start node ${t.node}`);
-      continue;
-    }
-    if (Math.hypot(startWp.x - t.x, startWp.y - t.y) > 1) issues.push(`turtle ${t.id} does not start on its node`);
-    if (EXITS.some((e) => exitTouched(t, e))) issues.push(`turtle ${t.id} starts on an exit trigger`);
-    // turtles start away from the start chamber on level D (other levels are fine: a hatch away)
-    for (const side of SIDES) {
-      const s = STARTS[side];
-      if (Math.abs(t.y - s.y) < 5 && Math.abs(t.x - s.x) < 230) issues.push(`turtle ${t.id} starts too close to start ${side}`);
-    }
-  }
-  return issues;
-}
-
 // ---------------------------------------------------------------- roster / HUD / input helpers
 
 export function heroMap(value = 0): Record<PlayerId, number> {
@@ -1163,8 +1126,7 @@ export function buildHud(roster: HeroRoster, input: HudInput): HudState {
     maxHp[hero] = MAX_HP;
     hp[hero] = Math.min(MAX_HP, Math.max(0, Math.floor(input.hp[side])));
   }
-  const timeLeftMs =
-    input.phase === 'intro' ? input.timeLimitMs : input.phase === 'race' ? Math.max(0, input.timeLeftMs) : 0;
+  const timeLeftMs = input.phase === 'intro' ? input.timeLimitMs : input.phase === 'race' ? Math.max(0, input.timeLeftMs) : 0;
   return { timeLeftMs, score, hp, maxHp };
 }
 
@@ -1179,36 +1141,53 @@ export function initialHud(roster: HeroRoster, difficulty: Difficulty): HudState
   });
 }
 
-export const SIDE_KEY_CODES: Record<Side, { left: string; right: string; jump: string }> = {
-  left: { left: 'KeyA', right: 'KeyD', jump: 'KeyW' },
-  right: { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp' },
+/** Four-way physical key codes per side: P1 W A S D, P2 arrow keys. No jump/attack keys exist. */
+export const SIDE_KEY_CODES: Record<Side, Record<Dir, string>> = {
+  left: { up: 'KeyW', left: 'KeyA', down: 'KeyS', right: 'KeyD' },
+  right: { up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight' },
 };
 
-/** Six physical codes; P/Esc and action keys are never mapped. */
+/** Eight physical codes; P/Esc and any jump/attack keys are never mapped. */
 export const GAMEPLAY_KEY_CODES: readonly string[] = [
+  SIDE_KEY_CODES.left.up,
   SIDE_KEY_CODES.left.left,
+  SIDE_KEY_CODES.left.down,
   SIDE_KEY_CODES.left.right,
-  SIDE_KEY_CODES.left.jump,
+  SIDE_KEY_CODES.right.up,
   SIDE_KEY_CODES.right.left,
+  SIDE_KEY_CODES.right.down,
   SIDE_KEY_CODES.right.right,
-  SIDE_KEY_CODES.right.jump,
 ];
 
-export function sideAxis(held: { has(code: string): boolean }, side: Side): -1 | 0 | 1 {
-  const keys = SIDE_KEY_CODES[side];
-  const left = held.has(keys.left);
-  const right = held.has(keys.right);
-  if (left === right) return 0;
-  return left ? -1 : 1;
+/** Maps a physical key code to its side + direction, or null when it is not a Gold Mountain key. */
+export function keyToSideDir(code: string): { side: Side; dir: Dir } | null {
+  for (const side of SIDES) {
+    for (const d of DIRS) {
+      if (SIDE_KEY_CODES[side][d] === code) return { side, dir: d };
+    }
+  }
+  return null;
+}
+
+/**
+ * Direction to drive from an ordered list of currently held physical codes for one side (most recently
+ * pressed first). Only codes belonging to `side` are considered; the newest held direction wins.
+ */
+export function pickDirFromHeld(heldOrder: readonly string[], side: Side): Dir | null {
+  for (const code of heldOrder) {
+    const mapped = keyToSideDir(code);
+    if (mapped && mapped.side === side) return mapped.dir;
+  }
+  return null;
 }
 
 /**
  * Intro-banner key reminder, one bright line per side. Plain ASCII wording (no thin arrow glyphs that
- * vanish at 12 px in the pixel font): `A / D` + `W` for P1, arrow keys + Up arrow for P2.
+ * vanish at 12 px in the pixel font): 4-way driving only, no jump/hop/attack.
  */
 export const INTRO_HINTS: Record<Side, string> = {
-  left: 'P1   A / D  DRIVE  +  W  HOP',
-  right: 'P2   ARROW KEYS  DRIVE  +  UP ARROW  HOP',
+  left: 'P1   W A S D  DRIVE',
+  right: 'P2   ARROW KEYS  DRIVE',
 };
 
 /** Round-win pips: `ROUNDS_TO_WIN` booleans, true = won pip (filled), false = empty pip. */

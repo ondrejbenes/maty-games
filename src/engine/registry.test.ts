@@ -166,39 +166,34 @@ describe('app registry', () => {
     }
   });
 
-  it('gives Gold Mountain drive/hop side keys with no attack row and Drive/Hop for all four heroes', () => {
+  it('gives Gold Mountain 4-way drive side keys with no jump/attack rows and Drive for all four heroes', () => {
     const game = registry.get('gold-mountain');
     expect(game).toBeDefined();
     if (!game) return;
     expect(game.sideKeys).toEqual({
-      left: { move: 'A / D', jump: 'W', attack: '' },
-      right: { move: '← / →', jump: '↑', attack: '' },
+      left: { move: 'W A S D', jump: '', attack: '' },
+      right: { move: '← ↑ ↓ →', jump: '', attack: '' },
     });
     expect(Object.keys(game.controls).sort()).toEqual([...HEROES].sort());
     for (const hero of HEROES) {
-      expect(game.controls[hero]).toEqual({ move: 'Drive', jump: 'Hop', attack: '' });
+      expect(game.controls[hero]).toEqual({ move: 'Drive', jump: '', attack: '' });
     }
     const keys = getGameSideKeys(game.sideKeys);
-    expect(keys.left).toEqual({ move: 'A / D', jump: 'W', attack: '' });
-    expect(keys.right).toEqual({ move: '← / →', jump: '↑', attack: '' });
+    expect(keys.left).toEqual({ move: 'W A S D', jump: '', attack: '' });
+    expect(keys.right).toEqual({ move: '← ↑ ↓ →', jump: '', attack: '' });
     // SIDE_KEYS is never mutated by the override merge.
     expect(SIDE_KEYS.left).toEqual({ move: 'A / D', jump: 'W', attack: 'F' });
     expect(SIDE_KEYS.right).toEqual({ move: '← / →', jump: '↑', attack: 'Num 0' });
   });
 
-  it('renders two lobby rows per active Gold Mountain hero (Drive + Hop, no attack)', () => {
+  it('renders one lobby row per active Gold Mountain hero (4-way Drive only)', () => {
     const game = registry.get('gold-mountain')!;
     const keys = getGameSideKeys(game.sideKeys);
-    expect(getControlRows(keys.left, game.controls.mario)).toEqual([
-      { slot: 'move', keys: 'A / D', action: 'Drive' },
-      { slot: 'jump', keys: 'W', action: 'Hop' },
-    ]);
-    expect(getControlRows(keys.right, game.controls.peach)).toEqual([
-      { slot: 'move', keys: '← / →', action: 'Drive' },
-      { slot: 'jump', keys: '↑', action: 'Hop' },
-    ]);
+    expect(getControlRows(keys.left, game.controls.mario)).toEqual([{ slot: 'move', keys: 'W A S D', action: 'Drive' }]);
+    expect(getControlRows(keys.right, game.controls.peach)).toEqual([{ slot: 'move', keys: '← ↑ ↓ →', action: 'Drive' }]);
+    expect(getControlRows(SIDE_KEYS.left, game.controls.mario)).toEqual([{ slot: 'move', keys: 'A / D', action: 'Drive' }]);
     expect(buildControlsHint(keys, game.controls.peach, game.controls.daisy)).toBe(
-      'P1 left keys: A / D + W · P2 right keys: ← / → + ↑ · P2 gets the other hero.',
+      'P1 left keys: W A S D · P2 right keys: ← ↑ ↓ → · P2 gets the other hero.',
     );
   });
 

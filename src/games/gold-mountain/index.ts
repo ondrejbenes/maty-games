@@ -45,16 +45,20 @@ export type GoldMountainDebugSnapshot = GoldMountainLiveSnapshot | GoldMountainB
 export interface GoldMountainDebugApi {
   /** Current match state, or a booting/destroyed snapshot when no scene is live. */
   snapshot(): GoldMountainDebugSnapshot;
-  /** Teleports a living active hero's car to (x, y) if that spot is inside the bounds and free of rock. */
+  /** Teleports a living active hero's car to the grid cell nearest (x, y) (lane centre). */
   placePlayer(hero: PlayerId, x: number, y: number): boolean;
+  /** Teleports a living active hero's car to a grid cell (col 0..7, row 0..5). */
+  setPlayerCell(hero: PlayerId, col: number, row: number): boolean;
   /** Sends an active hero straight through an exit pipe's real escape path (`exitId` optional → nearest pipe). */
   enterExit(hero: PlayerId, exitId?: string): boolean;
   /** Collects a stationary shiitake through the real pickup path (+10 to `hero`, default P1). */
   collectPickup(id: string, hero?: PlayerId): boolean;
   /** Deals damage through the real HP/out path (0 HP → out of the race; both out resolves the round by points). */
   damagePlayer(hero: PlayerId, amount: number): boolean;
-  /** Teleports a turtle kart (id 't1'..'t3', name or index) to a free spot and re-plans its chase from there. */
+  /** Teleports a turtle kart (id 't1'..'t3', name or index) to the grid cell nearest (x, y). */
   placeTurtle(id: string, x: number, y: number): boolean;
+  /** Teleports a turtle kart to a grid cell (col 0..7, row 0..5). */
+  setTurtleCell(id: string, col: number, row: number): boolean;
   /** Overwrites a turtle's remaining WAIT timer (clamped 0..3000 ms); 0 lets it reattack immediately. */
   setTurtleWait(id: string, ms: number): boolean;
   /** Overwrites the current phase countdown (clamped to the phase length); during race it sets the round clock. */
@@ -322,6 +326,10 @@ function createGoldMountainGame(ctx: MinigameContext): MinigameInstance {
       if (destroyed || ended || !scene || !ready) return false;
       return scene.debugPlacePlayer(hero, x, y);
     },
+    setPlayerCell(hero, col, row) {
+      if (destroyed || ended || !scene || !ready) return false;
+      return scene.debugSetPlayerCell(hero, col, row);
+    },
     enterExit(hero, exitId) {
       if (destroyed || ended || !scene || !ready) return false;
       return scene.debugEnterExit(hero, exitId);
@@ -337,6 +345,10 @@ function createGoldMountainGame(ctx: MinigameContext): MinigameInstance {
     placeTurtle(id, x, y) {
       if (destroyed || ended || !scene || !ready) return false;
       return scene.debugPlaceTurtle(id, x, y);
+    },
+    setTurtleCell(id, col, row) {
+      if (destroyed || ended || !scene || !ready) return false;
+      return scene.debugSetTurtleCell(id, col, row);
     },
     setTurtleWait(id, ms) {
       if (destroyed || ended || !scene || !ready) return false;
@@ -491,25 +503,25 @@ function createGoldMountainGame(ctx: MinigameContext): MinigameInstance {
 }
 
 const HERO_CONTROLS: Record<PlayerId, { move: string; jump: string; attack: string }> = {
-  mario: { move: 'Drive', jump: 'Hop', attack: '' },
-  luigi: { move: 'Drive', jump: 'Hop', attack: '' },
-  peach: { move: 'Drive', jump: 'Hop', attack: '' },
-  daisy: { move: 'Drive', jump: 'Hop', attack: '' },
+  mario: { move: 'Drive', jump: '', attack: '' },
+  luigi: { move: 'Drive', jump: '', attack: '' },
+  peach: { move: 'Drive', jump: '', attack: '' },
+  daisy: { move: 'Drive', jump: '', attack: '' },
 };
 
 export const goldMountainGame: MinigameDefinition = {
   id: 'gold-mountain',
   title: 'Gold Mountain',
-  tagline: 'Race your car out of the maze under Gold Mountain — best of three!',
+  tagline: 'Drive your car out of the 8×6 maze under Gold Mountain — best of three!',
   description:
-    'Everyone has a car — even the pesky turtles! Grab the wheel and drive through the mine-tunnel maze under Gold Mountain: hop up the hatches, dodge the chasing turtle karts and touch any green exit pipe to escape to the summit. Collect shiitake along the way for 10 points each, but watch out: a turtle that bumps your car for a moment costs a heart, and five lost hearts put you out of the race. You have 5 hearts and a time limit each round — first to win 2 rounds takes the match!',
+    'Everyone has a car — even the pesky turtles! Grab the wheel and drive in four directions through the 8×6 mine-tunnel maze under Gold Mountain: steer around the rock walls, dodge the chasing turtle karts and reach one of the three green exit pipes on the top row to escape to the summit. Collect shiitake along the way for 10 points each, but watch out: a turtle that stays on your bumper for a moment costs a heart, and five lost hearts put you out of the race. No jumping — just drive, collect and survive; you have 5 hearts and a time limit each round, and first to win 2 rounds takes the match!',
   usesRoundLength: false,
   usesSeason: false,
   trustWinner: true,
   difficultyHints: DIFFICULTY_HINTS,
   sideKeys: {
-    left: { move: 'A / D', jump: 'W', attack: '' },
-    right: { move: '← / →', jump: '↑', attack: '' },
+    left: { move: 'W A S D', jump: '', attack: '' },
+    right: { move: '← ↑ ↓ →', jump: '', attack: '' },
   },
   controls: HERO_CONTROLS,
   create: createGoldMountainGame,

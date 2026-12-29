@@ -1,20 +1,24 @@
 import type { PlayerId } from '../../engine/types';
 import {
-  CELL,
-  FLOOR_A,
-  FLOOR_B,
-  FLOOR_C,
-  FLOOR_D,
-  HATCHES,
+  CELL_H,
+  CELL_W,
+  COLS,
+  GRID_X,
+  GRID_Y,
+  LANE_HALF,
   ROCK_TOP_Y,
-  SLAB_H,
+  ROWS,
+  STARTS,
   SURFACE_Y,
   TURTLE_STARTS,
   VIEW_H,
   VIEW_W,
-  WALL_L,
-  WALL_R,
-  buildOccupancyGrid,
+  V_LANE_HALF,
+  canMove,
+  laneX,
+  laneY,
+  openMask,
+  type ViewKind,
 } from './rules';
 
 type Ctx = CanvasRenderingContext2D;
@@ -26,8 +30,8 @@ export const TEX = {
   pipeGlow: 'gm-pipe-glow',
   shiitake: 'gm-shiitake',
   sparkle: 'gm-sparkle',
-  turtle: (i: number) => `gm-turtle-${i}`,
-  driver: (hero: PlayerId) => `gm-driver-${hero}`,
+  car: (hero: PlayerId, view: ViewKind) => `gm-car-${hero}-${view}`,
+  turtle: (i: number, view: ViewKind) => `gm-turtle-${i}-${view}`,
   smoke: 'gm-smoke',
   star: 'gm-star',
   glow: 'gm-glow',
@@ -39,49 +43,30 @@ export const TEX = {
   px: 'gm-px',
 } as const;
 
-export const CAR_TEX: Record<PlayerId, string> = {
-  mario: 'car-mario',
-  luigi: 'car-luigi',
-  peach: 'car-peach',
-  daisy: 'car-daisy',
-};
+/** Gameplay car sizes per view (px): side ~80x38, rear/front ~48x46. */
+export const CAR_SIDE_W = 80;
+export const CAR_SIDE_H = 38;
+export const CAR_TALL_W = 48;
+export const CAR_TALL_H = 46;
+/** Pickups are drawn from a 40x38 texture scaled to 0.78 (~31x30). */
+export const PICKUP_SCALE = 0.78;
+export const PIPE_TEX_W = 56;
+export const PIPE_TEX_H = 48;
+export const PIP_SIZE = 11;
 
-export const CAR_SRC: Record<PlayerId, string> = {
-  mario: '/sprites/cars/mario.png',
-  luigi: '/sprites/cars/luigi.png',
-  peach: '/sprites/cars/peach.png',
-  daisy: '/sprites/cars/daisy.png',
-};
+/** Handy for tests/debug: every gameplay texture key is listed here. */
+export const CAR_VIEW_KEYS: string[] = ['mario', 'luigi', 'peach', 'daisy'].flatMap((hero) =>
+  (['side', 'rear', 'front'] as const).map((view) => TEX.car(hero as PlayerId, view)),
+);
 
-/** Native canvas sizes of the four car PNGs (content height is 340 of 356 for all). */
-export const CAR_CANVAS: Record<PlayerId, { w: number; h: number }> = {
-  mario: { w: 429, h: 356 },
-  luigi: { w: 439, h: 356 },
-  peach: { w: 446, h: 356 },
-  daisy: { w: 405, h: 356 },
-};
+const HEROES: readonly PlayerId[] = ['mario', 'luigi', 'peach', 'daisy'];
 
-/** Display height of every car sprite (widths follow each PNG aspect: 134–148 px; wheels sit on the floor). */
-export const CAR_DRAW_H = 118;
-/** Distance from a car's collision-box centre up to its sprite centre (keeps the wheels on the floor line). */
-export const CAR_SPRITE_OFFSET_Y = -34;
-export const DRIVER_SIZE = 42;
-
-/** Per-hero driver overlay anchor as a fraction of the car sprite canvas (canonical right-facing). */
-export const DRIVER_ANCHORS: Record<PlayerId, { fx: number; fy: number }> = {
-  mario: { fx: 0.615, fy: 0.52 },
-  luigi: { fx: 0.515, fy: 0.43 },
-  peach: { fx: 0.49, fy: 0.43 },
-  daisy: { fx: 0.525, fy: 0.42 },
-};
-
-/** Highest a driver anchor may sit above the floor: keeps the head below the slab clip band. */
-export const DRIVER_TOP_LIMIT = 63;
-
-export function carDisplayWidth(hero: PlayerId): number {
-  const c = CAR_CANVAS[hero];
-  return (CAR_DRAW_H * c.w) / c.h;
-}
+const K = '#141018';
+const WHEEL_TIRE = '#1c1a22';
+const WHEEL_RIM = '#3b3846';
+const WHEEL_HUB = '#a7adb9';
+const CHROME = '#d7dde6';
+const CHROME_DARK = '#8b919c';
 
 function canvasTexture(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: Ctx) => void): void {
   if (scene.textures.exists(key)) return;
@@ -99,13 +84,45 @@ function px(g: Ctx, x: number, y: number, w: number, h: number, color: string): 
   g.fillRect(x, y, w, h);
 }
 
+function box(g: Ctx, x: number, y: number, w: number, h: number, fill: string, outline = K, t = 1): void {
+  px(g, x - t, y - t, w + t * 2, h + t * 2, outline);
+  px(g, x, y, w, h, fill);
+}
+
+function circle(g: Ctx, cx: number, cy: number, r: number, color: string): void {
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.fill();
+}
+
+function outlinedCircle(g: Ctx, cx: number, cy: number, r: number, color: string, outline = K, t = 1.2): void {
+  circle(g, cx, cy, r + t, outline);
+  circle(g, cx, cy, r, color);
+}
+
 function hash(a: number, b: number): number {
   let h = (a * 374761393 + b * 668265263) | 0;
   h = (h ^ (h >>> 13)) * 1274126177;
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-// ---------------------------------------------------------------- drivers (blocky hero heads in the cars)
+function shade(color: number, amount: number): string {
+  const r = (color >> 16) & 0xff;
+  const g = (color >> 8) & 0xff;
+  const b = color & 0xff;
+  const f = (v: number) => Math.max(0, Math.min(255, Math.round(amount < 0 ? v * (1 + amount) : v + (255 - v) * amount)));
+  return `#${((1 << 24) | (f(r) << 16) | (f(g) << 8) | f(b)).toString(16).slice(1)}`;
+}
+
+function wheel(g: Ctx, cx: number, cy: number, r: number, hub = WHEEL_HUB): void {
+  outlinedCircle(g, cx, cy, r, WHEEL_TIRE, K, 1.4);
+  circle(g, cx, cy, r * 0.62, WHEEL_RIM);
+  circle(g, cx, cy, r * 0.36, hub);
+  px(g, cx - 1, cy - 1, 2, 2, K);
+}
+
+// ---------------------------------------------------------------- blocky driver busts (14x14, 2 px cells)
 
 const DRIVER_ART: Record<PlayerId, { palette: Record<string, string>; rows: string[] }> = {
   mario: {
@@ -147,7 +164,7 @@ const DRIVER_ART: Record<PlayerId, { palette: Record<string, string>; rows: stri
     ],
   },
   peach: {
-    palette: { Y: '#ffd23f', y: '#c9961a', B: '#4fb7ff', H: '#ffd76a', h: '#e0a93c', S: '#ffd9bd', E: '#2f7de0', P: '#ff9db8', D: '#ff86c2', d: '#e24a78', K: '#1b140d' },
+    palette: { Y: '#ffd23f', B: '#4fb7ff', H: '#ffd76a', h: '#e0a93c', S: '#ffd9bd', E: '#2f7de0', P: '#ff9db8', D: '#ff86c2', d: '#e24a78', K: '#1b140d' },
     rows: [
       '.Y.Y..YY..Y.Y.',
       '.YYYYYYYYYYYY.',
@@ -166,11 +183,11 @@ const DRIVER_ART: Record<PlayerId, { palette: Record<string, string>; rows: stri
     ],
   },
   daisy: {
-    palette: { Y: '#ffd23f', y: '#c9961a', O: '#ff9a2e', o: '#c96a12', b: '#8a5a2b', B: '#a86a34', S: '#ffd9bd', E: '#2f7de0', P: '#ff7aa8', K: '#1b140d' },
+    palette: { Y: '#ffd23f', O: '#ff9a2e', o: '#c96a12', b: '#8a5a2b', B: '#a86a34', S: '#ffd9bd', E: '#2f7de0', P: '#ff7aa8', K: '#1b140d', W: '#ffffff' },
     rows: [
       '.O.O..YY..O.O.',
       '.YYYYYYYYYYYY.',
-      '.YYOYYOOYYOYY.',
+      '.YYOYYWWYYOYY.',
       '.bbbbbbbbbbbb.',
       'bbbbbbbbbbbbbb',
       'bbBSSSSSSSSBbb',
@@ -186,154 +203,747 @@ const DRIVER_ART: Record<PlayerId, { palette: Record<string, string>; rows: stri
   },
 };
 
-function drawDriver(g: Ctx, hero: PlayerId): void {
+function drawDriverGrid(g: Ctx, hero: PlayerId, x: number, y: number, cell = 2): void {
   const art = DRIVER_ART[hero];
-  const cell = DRIVER_SIZE / 14;
-  art.rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x += 1) {
-      const color = art.palette[row[x]!];
+  art.rows.forEach((row, ry) => {
+    for (let rx = 0; rx < row.length; rx += 1) {
+      const color = art.palette[row[rx]!];
       if (!color) continue;
-      px(g, Math.round(x * cell), Math.round(y * cell), Math.ceil(cell), Math.ceil(cell), color);
+      px(g, x + rx * cell, y + ry * cell, cell, cell, color);
     }
   });
-  // ink outline round the silhouette for readability on the photo cars
-  const img = g.getImageData(0, 0, DRIVER_SIZE, DRIVER_SIZE);
-  const a = (x: number, y: number): number => (x < 0 || y < 0 || x >= DRIVER_SIZE || y >= DRIVER_SIZE ? 0 : img.data[(y * DRIVER_SIZE + x) * 4 + 3]!);
-  g.fillStyle = '#1b140d';
-  for (let y = 0; y < DRIVER_SIZE; y += 1) {
-    for (let x = 0; x < DRIVER_SIZE; x += 1) {
-      if (a(x, y) > 0) continue;
-      if (a(x - 1, y) > 0 || a(x + 1, y) > 0 || a(x, y - 1) > 0 || a(x, y + 1) > 0) g.fillRect(x, y, 1, 1);
+}
+
+/** Back of the driver's head/hat/crown + shoulders (rear view, 20 px wide, top at y). */
+function drawRearDriver(g: Ctx, hero: PlayerId, cx: number, top: number): void {
+  const shirt = hero === 'mario' ? '#d32f2f' : hero === 'luigi' ? '#2e9e3e' : hero === 'peach' ? '#ff86c2' : '#ff9a2e';
+  const shirtDark = hero === 'mario' ? '#8f1d1d' : hero === 'luigi' ? '#1d6b29' : hero === 'peach' ? '#c94c84' : '#c96a12';
+  // shoulders / torso
+  box(g, cx - 10, top + 19, 20, 9, shirt);
+  px(g, cx - 10, top + 26, 20, 2, shirtDark);
+  px(g, cx - 3, top + 19, 6, 3, '#ffcf9e');
+  // hair / neck
+  if (hero === 'mario' || hero === 'luigi') {
+    px(g, cx - 7, top + 13, 14, 4, K);
+    px(g, cx - 6, top + 13, 12, 3, '#5b3418');
+    px(g, cx - 2, top + 16, 4, 4, '#ffcf9e');
+  } else if (hero === 'peach') {
+    box(g, cx - 9, top + 8, 18, 10, '#ffd76a');
+    px(g, cx - 9, top + 16, 18, 3, '#e0a93c');
+    px(g, cx - 1, top + 16, 2, 4, '#ffd9bd');
+    box(g, cx - 7, top + 1, 14, 6, '#ffd23f');
+    px(g, cx - 5, top + 2, 2, 3, '#4fb7ff');
+    px(g, cx - 1, top + 2, 2, 3, '#ff5a8a');
+    px(g, cx + 3, top + 2, 2, 3, '#4fb7ff');
+    px(g, cx - 7, top + 0, 2, 2, '#ffd23f');
+    px(g, cx + 5, top + 0, 2, 2, '#ffd23f');
+    px(g, cx - 1, top - 1, 2, 2, '#ffd23f');
+  } else {
+    box(g, cx - 9, top + 8, 18, 9, '#8a5a2b');
+    px(g, cx - 9, top + 14, 18, 3, '#633f1c');
+    px(g, cx - 1, top + 15, 2, 4, '#ffd9bd');
+    box(g, cx - 7, top + 1, 14, 6, '#ffd23f');
+    px(g, cx - 5, top + 2, 2, 3, '#ff9a2e');
+    px(g, cx - 1, top + 2, 2, 3, '#ffffff');
+    px(g, cx + 3, top + 2, 2, 3, '#ff9a2e');
+    px(g, cx - 7, top + 0, 2, 2, '#ffd23f');
+    px(g, cx + 5, top + 0, 2, 2, '#ffd23f');
+    px(g, cx - 1, top - 1, 2, 2, '#ffd23f');
+  }
+  if (hero === 'mario') {
+    // cyan cap dome with dark band, seen from behind
+    box(g, cx - 8, top + 3, 16, 8, '#2bb5d6');
+    px(g, cx - 6, top + 3, 10, 2, '#63d9f2');
+    px(g, cx - 8, top + 10, 16, 2, '#1a7fa3');
+    px(g, cx - 2, top + 4, 4, 4, '#ffffff');
+    px(g, cx - 1, top + 5, 2, 2, '#2bb5d6');
+    px(g, cx - 9, top + 13, 2, 3, '#ffcf9e');
+    px(g, cx + 7, top + 13, 2, 3, '#ffcf9e');
+  } else if (hero === 'luigi') {
+    box(g, cx - 8, top + 3, 16, 8, '#f28a2a');
+    px(g, cx - 6, top + 3, 10, 2, '#ffb35c');
+    px(g, cx - 8, top + 10, 16, 2, '#b85f12');
+    px(g, cx - 2, top + 4, 4, 4, '#ffffff');
+    px(g, cx - 1, top + 5, 2, 2, '#f28a2a');
+    px(g, cx - 9, top + 13, 2, 3, '#ffcf9e');
+    px(g, cx + 7, top + 13, 2, 3, '#ffcf9e');
+  }
+}
+
+// ---------------------------------------------------------------- hero cars: side view (80x38, faces right)
+
+function sideWheels(g: Ctx, hub: string): void {
+  wheel(g, 16, 30, 7, hub);
+  wheel(g, 63, 30, 7, hub);
+}
+
+function drawMarioSide(g: Ctx): void {
+  // rear wing + strut
+  box(g, 3, 9, 15, 3, '#2f6fd0');
+  px(g, 2, 8, 3, 8, '#e53935');
+  px(g, 2, 15, 3, 1, K);
+  px(g, 10, 12, 4, 12, '#264f92');
+  // exhaust
+  px(g, 1, 28, 8, 3, CHROME_DARK);
+  px(g, 0, 29, 3, 2, K);
+  // body
+  box(g, 8, 23, 64, 11, '#1f6fd0');
+  px(g, 10, 23, 48, 2, '#63b0ff');
+  px(g, 9, 31, 62, 3, '#123f7a');
+  px(g, 8, 26, 48, 2, '#e53935');
+  // red nose
+  box(g, 57, 20, 14, 13, '#e53935');
+  px(g, 61, 20, 8, 2, '#ff8a7a');
+  px(g, 57, 31, 14, 2, '#8f1d1d');
+  // bumper
+  px(g, 73, 27, 7, 4, K);
+  px(g, 73, 28, 6, 2, CHROME);
+  // cockpit hole
+  px(g, 25, 9, 31, 16, K);
+  px(g, 27, 11, 27, 14, '#2a1b22');
+  px(g, 22, 11, 4, 15, K);
+  px(g, 23, 12, 2, 13, '#ffd23f');
+  // driver visible in cockpit
+  drawDriverGrid(g, 'mario', 26, 0, 2);
+  // yellow windshield + cockpit rim
+  box(g, 53, 8, 5, 17, '#ffe066');
+  px(g, 54, 10, 2, 12, '#fff6c2');
+  px(g, 25, 24, 29, 3, K);
+  px(g, 26, 24, 27, 2, '#123f7a');
+  px(g, 29, 24, 18, 1, '#ffd23f');
+  // wheels
+  sideWheels(g, '#e53935');
+}
+
+function drawLuigiSide(g: Ctx): void {
+  // big rear wing
+  box(g, 1, 4, 23, 7, '#22222c');
+  px(g, 3, 5, 19, 2, '#4b4b60');
+  px(g, 2, 4, 21, 1, CHROME_DARK);
+  px(g, 1, 3, 3, 9, '#c7ccd6');
+  px(g, 8, 11, 3, 12, '#15151c');
+  px(g, 17, 11, 3, 12, '#15151c');
+  // body
+  box(g, 6, 23, 68, 11, '#23232c');
+  px(g, 8, 23, 52, 2, '#55556a');
+  px(g, 7, 31, 64, 3, '#101015');
+  px(g, 30, 27, 34, 1, CHROME_DARK);
+  px(g, 6, 25, 4, 3, '#e23b3b');
+  // wedge nose + splitter
+  box(g, 61, 19, 13, 5, '#2c2c36');
+  px(g, 63, 20, 9, 1, '#6b6b84');
+  px(g, 71, 29, 9, 3, K);
+  px(g, 72, 30, 7, 1, CHROME);
+  // yellow canopy
+  box(g, 23, 9, 33, 16, '#ffe066');
+  px(g, 26, 11, 27, 13, K);
+  px(g, 28, 13, 23, 10, '#241c16');
+  px(g, 21, 11, 4, 15, K);
+  px(g, 22, 12, 2, 13, '#3a3a48');
+  // driver
+  drawDriverGrid(g, 'luigi', 26, 0, 2);
+  // yellow pillars/frame over cockpit
+  px(g, 25, 10, 29, 2, '#ffe066');
+  px(g, 25, 23, 29, 2, '#ffe066');
+  box(g, 53, 9, 5, 16, '#ffe066');
+  px(g, 54, 11, 2, 11, '#fff6c2');
+  // wheels with copper hubs
+  sideWheels(g, '#c47a3a');
+}
+
+function drawPeachSide(g: Ctx): void {
+  // rounded beetle body outline + fills
+  box(g, 20, 11, 32, 9, '#2f84e0');
+  box(g, 10, 19, 58, 16, '#2f84e0');
+  box(g, 4, 23, 70, 12, '#2f84e0');
+  px(g, 22, 11, 26, 2, '#7cc4ff');
+  px(g, 12, 19, 42, 2, '#63b0ff');
+  px(g, 6, 32, 66, 3, '#1a5aa8');
+  // front hood curve
+  box(g, 61, 21, 12, 11, '#2f84e0');
+  px(g, 63, 21, 8, 2, '#7cc4ff');
+  // rear fender
+  px(g, 4, 25, 4, 7, '#1a5aa8');
+  // wood side panel (large door panel below the window, visible between the wheels)
+  box(g, 20, 23, 42, 11, '#b97a3a');
+  px(g, 22, 26, 38, 1, '#8a5626');
+  px(g, 22, 29, 38, 1, '#8a5626');
+  px(g, 22, 32, 38, 1, '#8a5626');
+  px(g, 24, 24, 4, 1, '#e0a460');
+  px(g, 44, 27, 5, 1, '#e0a460');
+  px(g, 36, 30, 6, 1, '#8a5626');
+  px(g, 26, 30, 3, 1, '#e0a460');
+  // chrome bumpers
+  box(g, 72, 30, 8, 4, CHROME);
+  box(g, 0, 30, 8, 4, CHROME);
+  // headlight
+  outlinedCircle(g, 66, 23, 2.4, '#ffe9a0');
+  // cockpit window
+  px(g, 25, 10, 30, 16, K);
+  px(g, 27, 12, 26, 13, '#2a1b22');
+  px(g, 21, 12, 4, 14, K);
+  px(g, 22, 13, 2, 12, '#1a5aa8');
+  // driver
+  drawDriverGrid(g, 'peach', 26, 0, 2);
+  // window frame / windshield
+  px(g, 25, 11, 28, 2, '#2f84e0');
+  px(g, 25, 24, 30, 2, '#1a5aa8');
+  box(g, 52, 9, 6, 17, '#8fd0ff');
+  px(g, 54, 11, 2, 12, '#d8f1ff');
+  // wheels (steel hubs)
+  wheel(g, 16, 31, 6.5, CHROME);
+  wheel(g, 64, 31, 6.5, CHROME);
+}
+
+function drawDaisySide(g: Ctx): void {
+  // silver rear wing
+  box(g, 1, 8, 17, 4, '#c7ccd6');
+  px(g, 2, 8, 15, 1, '#ffffff');
+  px(g, 8, 12, 3, 11, '#8b919c');
+  px(g, 1, 8, 3, 8, '#8b919c');
+  // grey body
+  box(g, 6, 23, 68, 11, '#b9bec7');
+  px(g, 8, 23, 50, 2, '#eef2f7');
+  px(g, 7, 31, 64, 3, '#6d7480');
+  // red stripes (visible below the cockpit between the wheels)
+  px(g, 14, 29, 50, 2, '#e53935');
+  px(g, 20, 32, 36, 2, '#e53935');
+  // hood / nose
+  box(g, 59, 20, 15, 14, '#c9ced6');
+  px(g, 61, 20, 11, 2, '#f5f7fa');
+  // chrome grille
+  box(g, 72, 25, 6, 8, '#9aa1ac');
+  px(g, 74, 27, 1, 5, K);
+  px(g, 76, 27, 1, 5, K);
+  px(g, 75, 32, 4, 3, CHROME);
+  // wide checker roof/cabin (visible on both sides of the driver)
+  box(g, 17, 9, 46, 15, '#f2f4f8');
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < 11; col += 1) {
+      if ((row + col) % 2 === 0) px(g, 18 + col * 4, 10 + row * 4, 4, 4, '#1c1f25');
     }
   }
+  px(g, 18, 22, 44, 2, K);
+  // red interior window
+  px(g, 24, 17, 32, 9, K);
+  px(g, 26, 18, 28, 8, '#7a1f24');
+  px(g, 22, 12, 4, 14, K);
+  px(g, 23, 13, 2, 12, '#ffd23f');
+  // driver
+  drawDriverGrid(g, 'daisy', 26, 0, 2);
+  // checker/roof lip + windshield
+  px(g, 25, 24, 29, 2, '#6d7480');
+  box(g, 53, 10, 6, 16, '#bfe6ff');
+  px(g, 55, 12, 2, 11, '#eaf7ff');
+  // race number 106 on a dark door plate between the wheels
+  box(g, 28, 27, 19, 8, '#1c1f25');
+  drawDigits(g, '106', 32, 29, '#ffffff');
+  // wheels red hubs
+  sideWheels(g, '#e53935');
 }
+const DIGITS: Record<string, string[]> = {
+  '1': ['.#.', '##.', '.#.', '.#.', '###'],
+  '0': ['###', '#.#', '#.#', '#.#', '###'],
+  '6': ['.##', '#..', '###', '#.#', '###'],
+};
 
-// ---------------------------------------------------------------- turtle kart (Koops-style driver in a little kart)
-
-export const TURTLE_TEX_W = 112;
-export const TURTLE_TEX_H = 82;
-
-function drawTurtleKart(g: Ctx, body: string, bodyDark: string, bodyLight: string, shell: string, shellDark: string, shellLight: string): void {
-  const K = '#141018';
-  const b = 2; // 2px art blocks
-  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * b, y * b, w * b, h * b, c);
-  // wide shadow
-  R(4, 38, 48, 3, 'rgba(0,0,0,0.35)');
-  // rear spoiler post + wing
-  R(8, 18, 3, 12, K);
-  R(4, 15, 16, 4, K);
-  R(5, 16, 14, 2, bodyLight);
-  // kart chassis
-  R(5, 24, 46, 13, K);
-  R(6, 25, 44, 11, body);
-  R(6, 32, 44, 4, bodyDark);
-  R(7, 26, 42, 2, bodyLight);
-  R(48, 28, 5, 8, K); // front bumper
-  R(49, 29, 3, 6, '#d9dde6');
-  R(6, 25, 3, 10, bodyDark);
-  // rear exhaust
-  R(2, 29, 4, 3, K);
-  R(2, 30, 3, 1, '#8d96a3');
-  // steering wheel
-  R(38, 19, 2, 8, K);
-  R(35, 17, 9, 3, K);
-  R(36, 18, 7, 1, '#d9dde6');
-  // shell (behind the head)
-  R(12, 8, 22, 17, K);
-  R(13, 7, 20, 3, K);
-  R(14, 8, 18, 14, shell);
-  R(14, 20, 18, 3, shellLight);
-  R(16, 10, 5, 5, shellDark);
-  R(23, 10, 6, 5, shellDark);
-  R(19, 15, 5, 5, shellDark);
-  R(26, 16, 4, 4, shellDark);
-  R(15, 12, 2, 3, shellLight);
-  R(13, 21, 20, 2, '#ffe08a');
-  // neck + head
-  R(30, 13, 7, 9, K);
-  R(31, 14, 5, 7, shell);
-  R(33, 5, 16, 14, K);
-  R(34, 6, 14, 3, K);
-  R(35, 7, 12, 10, shell);
-  R(35, 16, 12, 2, shellLight);
-  R(35, 7, 12, 2, shellLight);
-  // snout / jaw
-  R(44, 11, 8, 6, K);
-  R(45, 12, 7, 4, '#ffe08a');
-  R(46, 15, 6, 1, shellDark);
-  R(49, 12, 2, 1, K);
-  // angry eyes + brows
-  R(38, 8, 4, 1, K);
-  R(43, 8, 4, 1, K);
-  R(37, 9, 5, 2, K);
-  R(43, 9, 4, 2, K);
-  R(38, 10, 3, 3, '#ffffff');
-  R(43, 10, 3, 3, '#ffffff');
-  R(39, 11, 2, 2, K);
-  R(43, 11, 2, 2, K);
-  // arm to wheel
-  R(34, 20, 7, 3, K);
-  R(35, 20, 5, 2, shell);
-  // wheels
-  for (const wx of [9, 33]) {
-    R(wx, 31, 12, 9, K);
-    R(wx + 1, 32, 10, 7, '#2a2a33');
-    R(wx + 3, 33, 6, 5, '#565666');
-    R(wx + 4, 34, 4, 3, '#9aa0ad');
-    R(wx + 5, 35, 2, 1, K);
+function drawDigits(g: Ctx, text: string, x: number, y: number, color: string): void {
+  let cx = x;
+  for (const ch of text) {
+    const rows = DIGITS[ch];
+    if (rows) {
+      rows.forEach((row, ry) => {
+        for (let rx = 0; rx < row.length; rx += 1) if (row[rx] === '#') px(g, cx + rx, y + ry, 1, 1, color);
+      });
+    }
+    cx += 4;
   }
 }
 
-// ---------------------------------------------------------------- round-win pips (clearly separate 11x11 tiles)
+const SIDE_DRAW: Record<PlayerId, (g: Ctx) => void> = {
+  mario: drawMarioSide,
+  luigi: drawLuigiSide,
+  peach: drawPeachSide,
+  daisy: drawDaisySide,
+};
 
-export const PIP_SIZE = 11;
+// ---------------------------------------------------------------- hero cars: rear view (48x46)
 
-/** Filled gold pip: a round win. 11x11 blocky gem with dark ink frame and bright highlight. */
-function drawPipOn(g: Ctx): void {
-  const K = '#120c12';
-  px(g, 1, 0, 9, 1, K);
-  px(g, 1, 10, 9, 1, K);
-  px(g, 0, 1, 1, 9, K);
-  px(g, 10, 1, 1, 9, K);
-  px(g, 1, 1, 9, 9, '#ffd23f');
-  px(g, 1, 7, 9, 3, '#d99a1c');
-  px(g, 1, 1, 9, 2, '#ffe27a');
-  px(g, 2, 2, 3, 3, '#fff6c2');
-  px(g, 7, 7, 2, 2, '#b97c12');
+function tallWheels(g: Ctx, hub: string): void {
+  wheel(g, 7, 37, 7, hub);
+  wheel(g, 41, 37, 7, hub);
 }
 
-/** Empty pip slot: a dark recessed square with a muted rim, so `○ ○` can never read as an infinity sign. */
-function drawPipOff(g: Ctx): void {
-  const K = '#0a0710';
-  px(g, 1, 0, 9, 1, K);
-  px(g, 1, 10, 9, 1, K);
-  px(g, 0, 1, 1, 9, K);
-  px(g, 10, 1, 1, 9, K);
-  px(g, 1, 1, 9, 9, '#8d83a0');
-  px(g, 2, 2, 7, 7, '#2d2538');
-  px(g, 3, 3, 5, 5, '#1a1424');
-  px(g, 2, 2, 7, 1, '#3a3048');
+function drawMarioRear(g: Ctx): void {
+  tallWheels(g, '#e53935');
+  box(g, 9, 15, 30, 4, '#2f6fd0');
+  px(g, 10, 16, 28, 1, '#63b0ff');
+  px(g, 7, 12, 4, 10, '#e53935');
+  px(g, 37, 12, 4, 10, '#e53935');
+  px(g, 16, 19, 3, 9, '#264f92');
+  px(g, 29, 19, 3, 9, '#264f92');
+  // rear body
+  box(g, 8, 25, 32, 14, '#1f6fd0');
+  px(g, 10, 25, 28, 2, '#63b0ff');
+  px(g, 9, 36, 30, 3, '#123f7a');
+  px(g, 9, 38, 30, 3, '#e53935');
+  // tail lights + yellow plate
+  box(g, 9, 28, 5, 5, '#ff5a4a');
+  box(g, 34, 28, 5, 5, '#ff5a4a');
+  box(g, 19, 29, 10, 6, '#ffd23f');
+  px(g, 21, 31, 6, 1, '#3a2208');
+  px(g, 18, 40, 4, 4, CHROME_DARK);
+  px(g, 26, 40, 4, 4, CHROME_DARK);
+  // driver back of head over rear deck
+  drawRearDriver(g, 'mario', 24, 2);
 }
 
-// ---------------------------------------------------------------- pickups & fx
+function drawLuigiRear(g: Ctx): void {
+  tallWheels(g, '#c47a3a');
+  // big black wing
+  box(g, 3, 7, 42, 6, '#22222c');
+  px(g, 4, 8, 40, 1, '#6b6b84');
+  px(g, 2, 5, 4, 11, '#c7ccd6');
+  px(g, 42, 5, 4, 11, '#c7ccd6');
+  px(g, 10, 13, 3, 14, '#15151c');
+  px(g, 35, 13, 3, 14, '#15151c');
+  // rear body
+  box(g, 8, 25, 32, 14, '#23232c');
+  px(g, 10, 25, 28, 2, '#55556a');
+  px(g, 9, 36, 30, 3, '#101015');
+  // yellow tail lights
+  box(g, 9, 28, 5, 5, '#ffe066');
+  box(g, 34, 28, 5, 5, '#ffe066');
+  px(g, 12, 29, 3, 1, '#fff6c2');
+  px(g, 33, 29, 3, 1, '#fff6c2');
+  // diffuser
+  px(g, 11, 37, 26, 4, CHROME_DARK);
+  px(g, 14, 37, 2, 4, K);
+  px(g, 20, 37, 2, 4, K);
+  px(g, 26, 37, 2, 4, K);
+  px(g, 32, 37, 2, 4, K);
+  // driver
+  drawRearDriver(g, 'luigi', 24, 2);
+}
+
+function drawPeachRear(g: Ctx): void {
+  tallWheels(g, CHROME);
+  // rounded beetle rear
+  box(g, 10, 26, 28, 14, '#2f84e0');
+  box(g, 5, 29, 38, 10, '#2f84e0');
+  px(g, 12, 26, 24, 2, '#7cc4ff');
+  px(g, 7, 36, 34, 3, '#1a5aa8');
+  // rear wood engine lid
+  box(g, 15, 29, 18, 8, '#b97a3a');
+  px(g, 16, 32, 16, 1, '#8a5626');
+  px(g, 16, 35, 16, 1, '#8a5626');
+  // round tail lights
+  outlinedCircle(g, 8, 31, 2.6, '#ff5a4a');
+  outlinedCircle(g, 40, 31, 2.6, '#ff5a4a');
+  // chrome bumper
+  box(g, 4, 38, 40, 4, CHROME);
+  // driver
+  drawRearDriver(g, 'peach', 24, 2);
+}
+
+function drawDaisyRear(g: Ctx): void {
+  tallWheels(g, '#e53935');
+  // silver wing
+  box(g, 4, 8, 40, 4, '#c7ccd6');
+  px(g, 5, 8, 38, 1, '#ffffff');
+  px(g, 2, 8, 3, 8, '#8b919c');
+  px(g, 43, 8, 3, 8, '#8b919c');
+  px(g, 10, 12, 3, 14, CHROME_DARK);
+  px(g, 35, 12, 3, 14, CHROME_DARK);
+  // grey body
+  box(g, 8, 25, 32, 14, '#b9bec7');
+  px(g, 10, 25, 28, 2, '#eef2f7');
+  px(g, 9, 37, 30, 3, '#6d7480');
+  // checker band + red stripe
+  for (let col = 0; col < 8; col += 1) {
+    px(g, 9 + col * 4, 29, 4, 4, col % 2 === 0 ? '#1c1f25' : '#f2f4f8');
+  }
+  px(g, 9, 35, 30, 2, '#e53935');
+  // tail lights
+  box(g, 9, 26, 5, 4, '#ff5a4a');
+  box(g, 34, 26, 5, 4, '#ff5a4a');
+  // red seat behind driver
+  box(g, 14, 21, 20, 8, '#7a1f24');
+  // driver
+  drawRearDriver(g, 'daisy', 24, 2);
+  // bumper
+  box(g, 6, 39, 36, 4, CHROME);
+}
+
+// ---------------------------------------------------------------- hero cars: front view (48x46)
+
+function drawMarioFront(g: Ctx): void {
+  tallWheels(g, '#e53935');
+  // wing tips
+  box(g, 1, 12, 7, 6, '#2f6fd0');
+  px(g, 1, 12, 3, 6, '#e53935');
+  box(g, 40, 12, 7, 6, '#2f6fd0');
+  px(g, 44, 12, 3, 6, '#e53935');
+  // body
+  box(g, 7, 25, 34, 15, '#1f6fd0');
+  px(g, 9, 25, 30, 2, '#63b0ff');
+  px(g, 8, 36, 32, 4, '#123f7a');
+  // red nose stripe
+  px(g, 21, 26, 6, 12, '#e53935');
+  px(g, 20, 26, 8, 1, '#ff8a7a');
+  // yellow headlights
+  box(g, 8, 28, 6, 5, '#ffe066');
+  box(g, 34, 28, 6, 5, '#ffe066');
+  px(g, 11, 29, 2, 2, '#fff6c2');
+  px(g, 33, 29, 2, 2, '#fff6c2');
+  // bumper
+  box(g, 5, 38, 38, 4, CHROME);
+  // windshield pillars
+  box(g, 7, 15, 4, 12, '#ffe066');
+  box(g, 37, 15, 4, 12, '#ffe066');
+  // driver
+  drawDriverGrid(g, 'mario', 10, 0, 2);
+  // dash lip
+  px(g, 11, 25, 26, 2, K);
+  px(g, 12, 25, 24, 1, '#ffd23f');
+}
+
+function drawLuigiFront(g: Ctx): void {
+  tallWheels(g, '#c47a3a');
+  // black wing tips
+  box(g, 1, 9, 8, 7, '#22222c');
+  px(g, 2, 9, 6, 1, CHROME_DARK);
+  box(g, 39, 9, 8, 7, '#22222c');
+  px(g, 40, 9, 6, 1, CHROME_DARK);
+  // body
+  box(g, 7, 25, 34, 15, '#23232c');
+  px(g, 9, 25, 30, 2, '#55556a');
+  px(g, 8, 36, 32, 4, '#101015');
+  // yellow stripe + headlights
+  px(g, 22, 26, 4, 10, '#ffe066');
+  box(g, 9, 28, 5, 5, '#ffe066');
+  box(g, 34, 28, 5, 5, '#ffe066');
+  px(g, 11, 29, 3, 2, '#fff6c2');
+  px(g, 32, 29, 3, 2, '#fff6c2');
+  // splitter
+  box(g, 4, 38, 40, 4, CHROME_DARK);
+  // windshield yellow pillars
+  box(g, 7, 16, 4, 11, '#ffe066');
+  box(g, 37, 16, 4, 11, '#ffe066');
+  // driver
+  drawDriverGrid(g, 'luigi', 10, 0, 2);
+  px(g, 11, 25, 26, 2, K);
+  px(g, 12, 25, 24, 1, '#ffe066');
+}
+
+function drawPeachFront(g: Ctx): void {
+  tallWheels(g, CHROME);
+  // rounded beetle front
+  box(g, 10, 24, 28, 16, '#2f84e0');
+  box(g, 6, 27, 36, 13, '#2f84e0');
+  px(g, 12, 24, 24, 2, '#7cc4ff');
+  px(g, 8, 36, 32, 4, '#1a5aa8');
+  // hood wood strip
+  box(g, 17, 29, 14, 6, '#b97a3a');
+  px(g, 19, 31, 10, 1, '#8a5626');
+  px(g, 19, 33, 10, 1, '#8a5626');
+  // round headlights + chrome bumper
+  outlinedCircle(g, 9, 29, 3, '#ffe9a0');
+  outlinedCircle(g, 39, 29, 3, '#ffe9a0');
+  box(g, 4, 39, 40, 4, CHROME);
+  // windshield light blue pillars
+  box(g, 7, 15, 4, 12, '#8fd0ff');
+  box(g, 37, 15, 4, 12, '#8fd0ff');
+  // driver
+  drawDriverGrid(g, 'peach', 10, 0, 2);
+  px(g, 11, 25, 26, 2, K);
+  px(g, 12, 25, 24, 1, '#2f84e0');
+}
+
+function drawDaisyFront(g: Ctx): void {
+  tallWheels(g, '#e53935');
+  // silver wing tips
+  box(g, 1, 10, 7, 6, '#c7ccd6');
+  px(g, 2, 10, 5, 1, '#ffffff');
+  box(g, 40, 10, 7, 6, '#c7ccd6');
+  px(g, 41, 10, 5, 1, '#ffffff');
+  // grey body
+  box(g, 7, 25, 34, 15, '#b9bec7');
+  px(g, 9, 25, 30, 2, '#eef2f7');
+  px(g, 8, 37, 32, 3, '#6d7480');
+  // checker hood band
+  for (let col = 0; col < 8; col += 1) {
+    px(g, 10 + col * 4, 27, 4, 4, col % 2 === 0 ? '#1c1f25' : '#f2f4f8');
+  }
+  // red stripe + grille
+  px(g, 10, 32, 28, 2, '#e53935');
+  box(g, 19, 32, 10, 8, '#9aa1ac');
+  px(g, 21, 33, 1, 6, K);
+  px(g, 24, 33, 1, 6, K);
+  px(g, 27, 33, 1, 6, K);
+  px(g, 18, 37, 4, 2, '#ffe9a0');
+  px(g, 26, 37, 4, 2, '#ffe9a0');
+  // red interior pillars
+  box(g, 7, 16, 4, 11, '#7a1f24');
+  box(g, 37, 16, 4, 11, '#7a1f24');
+  // driver
+  drawDriverGrid(g, 'daisy', 10, 0, 2);
+  px(g, 11, 25, 26, 2, K);
+  px(g, 12, 25, 24, 1, '#b9bec7');
+  // bumper
+  box(g, 6, 40, 36, 4, CHROME);
+}
+
+const REAR_DRAW: Record<PlayerId, (g: Ctx) => void> = {
+  mario: drawMarioRear,
+  luigi: drawLuigiRear,
+  peach: drawPeachRear,
+  daisy: drawDaisyRear,
+};
+const FRONT_DRAW: Record<PlayerId, (g: Ctx) => void> = {
+  mario: drawMarioFront,
+  luigi: drawLuigiFront,
+  peach: drawPeachFront,
+  daisy: drawDaisyFront,
+};
+
+// ---------------------------------------------------------------- turtle karts (3 drivers x 3 views)
+
+interface TurtlePalette {
+  body: string;
+  dark: string;
+  light: string;
+  shell: string;
+  shellDark: string;
+  shellLight: string;
+  flag: string;
+}
+
+function turtlePalette(i: number): TurtlePalette {
+  const spec = TURTLE_STARTS[i]!;
+  const base = `#${spec.color.toString(16).padStart(6, '0')}`;
+  const shell = i === 0 ? '#3fae4c' : i === 1 ? '#3fa0c8' : '#4fbf5a';
+  return {
+    body: base,
+    dark: shade(spec.color, -0.45),
+    light: shade(spec.color, 0.38),
+    shell,
+    shellDark: i === 0 ? '#247a33' : i === 1 ? '#2a6f96' : '#2c8a3c',
+    shellLight: i === 0 ? '#9be07a' : i === 1 ? '#9be0ef' : '#a8ef8a',
+    flag: i === 0 ? '#ffe066' : i === 1 ? '#9be0ef' : '#ffb3d9',
+  };
+}
+
+function turtleHeadSide(g: Ctx, cx: number, cy: number, p: TurtlePalette): void {
+  // shell dome behind head
+  g.fillStyle = K;
+  g.beginPath();
+  g.arc(cx - 10, cy - 2, 15, Math.PI, 0);
+  g.fill();
+  g.fillStyle = p.shell;
+  g.beginPath();
+  g.arc(cx - 10, cy - 1, 13, Math.PI, 0);
+  g.fill();
+  px(g, cx - 23, cy - 1, 26, 5, K);
+  px(g, cx - 22, cy, 24, 3, '#ffe08a');
+  for (const [dx, dy] of [
+    [-16, -8],
+    [-10, -11],
+    [-4, -8],
+    [-8, -3],
+  ] as const) {
+    px(g, cx + dx, cy + dy, 5, 4, p.shellDark);
+    px(g, cx + dx + 1, cy + dy, 2, 1, p.shellLight);
+  }
+  // neck
+  box(g, cx + 1, cy - 6, 8, 10, p.shell);
+  // head
+  box(g, cx + 5, cy - 15, 20, 15, p.shell);
+  px(g, cx + 7, cy - 15, 14, 2, p.shellLight);
+  px(g, cx + 6, cy - 2, 18, 3, p.shellLight);
+  // snout / jaw
+  box(g, cx + 22, cy - 9, 11, 8, '#ffe08a');
+  px(g, cx + 24, cy - 6, 8, 4, '#ffe9a8');
+  px(g, cx + 25, cy - 4, 2, 2, K);
+  px(g, cx + 30, cy - 4, 2, 2, K);
+  px(g, cx + 23, cy - 1, 9, 1, p.shellDark);
+  // angry eyes + brows
+  px(g, cx + 9, cy - 11, 6, 2, K);
+  px(g, cx + 17, cy - 11, 6, 2, K);
+  px(g, cx + 8, cy - 9, 7, 2, K);
+  px(g, cx + 16, cy - 9, 7, 2, K);
+  px(g, cx + 9, cy - 8, 5, 4, '#ffffff');
+  px(g, cx + 16, cy - 8, 5, 4, '#ffffff');
+  px(g, cx + 11, cy - 7, 3, 3, K);
+  px(g, cx + 16, cy - 7, 3, 3, K);
+  // arm to wheel
+  px(g, cx + 2, cy + 4, 12, 4, K);
+  px(g, cx + 3, cy + 4, 10, 2, p.shell);
+}
+
+function drawTurtleSide(g: Ctx, p: TurtlePalette): void {
+  // rear spoiler + flag
+  box(g, 4, 8, 18, 4, p.body);
+  px(g, 5, 8, 16, 1, p.light);
+  px(g, 10, 11, 3, 12, p.dark);
+  box(g, 16, 4, 9, 7, p.flag);
+  px(g, 21, 5, 2, 5, p.dark);
+  // exhaust
+  px(g, 1, 28, 8, 3, CHROME_DARK);
+  // kart chassis
+  box(g, 8, 23, 62, 11, p.body);
+  px(g, 10, 23, 52, 2, p.light);
+  px(g, 9, 31, 58, 3, p.dark);
+  px(g, 67, 27, 8, 4, K);
+  px(g, 68, 28, 6, 2, CHROME);
+  // steering wheel
+  px(g, 53, 17, 3, 8, K);
+  px(g, 49, 15, 10, 3, K);
+  px(g, 50, 16, 8, 1, CHROME);
+  // turtle shell + evil head
+  turtleHeadSide(g, 42, 21, p);
+  // arm/hand over wheel
+  px(g, 50, 20, 8, 3, K);
+  px(g, 51, 20, 6, 2, p.shell);
+  // wheels
+  wheel(g, 16, 30, 7, '#e23b3b');
+  wheel(g, 64, 30, 7, '#e23b3b');
+}
+
+function turtleShellCircle(g: Ctx, cx: number, cy: number, r: number, p: TurtlePalette): void {
+  outlinedCircle(g, cx, cy, r, p.shell, K, 1.6);
+  px(g, cx - r + 2, cy + r - 5, r * 2 - 4, 4, '#ffe08a');
+  // hex plates
+  for (const [dx, dy] of [
+    [-6, -6],
+    [2, -7],
+    [-9, 1],
+    [-1, 1],
+    [7, 1],
+    [-5, 8],
+    [3, 8],
+  ] as const) {
+    px(g, cx + dx, cy + dy, 5, 4, p.shellDark);
+    px(g, cx + dx + 1, cy + dy, 2, 1, p.shellLight);
+  }
+}
+
+function drawTurtleRear(g: Ctx, p: TurtlePalette): void {
+  tallWheels(g, '#e23b3b');
+  // wing + flag
+  box(g, 3, 7, 42, 6, p.body);
+  px(g, 4, 8, 40, 1, p.light);
+  px(g, 2, 5, 4, 11, p.dark);
+  px(g, 42, 5, 4, 11, p.dark);
+  box(g, 19, 1, 10, 8, p.flag);
+  px(g, 25, 2, 2, 6, p.dark);
+  // rear chassis
+  box(g, 8, 25, 32, 14, p.body);
+  px(g, 10, 25, 28, 2, p.light);
+  px(g, 9, 36, 30, 3, p.dark);
+  px(g, 10, 29, 6, 4, p.light);
+  px(g, 32, 29, 6, 4, p.light);
+  px(g, 10, 39, 28, 3, CHROME_DARK);
+  // turtle shell seen from behind + head bump over the top
+  turtleShellCircle(g, 24, 28, 12, p);
+  box(g, 18, 3, 12, 11, p.shell);
+  px(g, 20, 3, 8, 2, p.shellLight);
+  px(g, 20, 10, 8, 3, p.shellDark);
+  px(g, 21, 5, 2, 2, K);
+  px(g, 25, 5, 2, 2, K);
+  // angry rear spikes
+  px(g, 12, 12, 4, 4, p.shellLight);
+  px(g, 32, 12, 4, 4, p.shellLight);
+}
+
+function drawTurtleFront(g: Ctx, p: TurtlePalette): void {
+  tallWheels(g, '#e23b3b');
+  // wing tips
+  box(g, 1, 10, 8, 6, p.body);
+  px(g, 2, 10, 6, 1, p.light);
+  box(g, 39, 10, 8, 6, p.body);
+  px(g, 40, 10, 6, 1, p.light);
+  // front chassis
+  box(g, 7, 25, 34, 15, p.body);
+  px(g, 9, 25, 30, 2, p.light);
+  px(g, 8, 36, 32, 4, p.dark);
+  px(g, 10, 29, 6, 4, p.light);
+  px(g, 32, 29, 6, 4, p.light);
+  box(g, 5, 39, 38, 4, CHROME_DARK);
+  // shell shoulders
+  outlinedCircle(g, 9, 27, 7, p.shell, K, 1.4);
+  outlinedCircle(g, 39, 27, 7, p.shell, K, 1.4);
+  // evil turtle head
+  box(g, 13, 5, 22, 20, p.shell);
+  px(g, 15, 5, 18, 3, p.shellLight);
+  // brows + eyes
+  px(g, 14, 10, 9, 2, K);
+  px(g, 25, 10, 9, 2, K);
+  px(g, 13, 12, 10, 2, K);
+  px(g, 25, 12, 10, 2, K);
+  px(g, 15, 13, 7, 5, '#ffffff');
+  px(g, 26, 13, 7, 5, '#ffffff');
+  px(g, 18, 14, 3, 4, K);
+  px(g, 27, 14, 3, 4, K);
+  // snout / jaw
+  box(g, 16, 20, 16, 7, '#ffe08a');
+  px(g, 17, 21, 14, 2, '#ffe9a8');
+  px(g, 19, 24, 10, 1, K);
+  px(g, 20, 26, 2, 2, K);
+  px(g, 26, 26, 2, 2, K);
+  // steering wheel
+  px(g, 15, 29, 18, 4, K);
+  px(g, 17, 30, 14, 2, CHROME_DARK);
+  // hands
+  box(g, 8, 29, 7, 5, p.shell);
+  box(g, 33, 29, 7, 5, p.shell);
+}
+
+// ---------------------------------------------------------------- pickups, pips & FX
+
+function drawPipe(g: Ctx): void {
+  const G = '#33b24a';
+  const Gl = '#8fef7a';
+  const Gd = '#1d7a36';
+  const Gw = '#e6ffd9';
+  // body
+  px(g, 10, 18, 36, 28, K);
+  px(g, 12, 18, 32, 27, G);
+  px(g, 16, 18, 7, 27, Gl);
+  px(g, 18, 18, 3, 27, Gw);
+  px(g, 38, 18, 6, 27, Gd);
+  px(g, 35, 18, 3, 27, '#279544');
+  for (const y of [24, 32, 40]) {
+    px(g, 14, y, 3, 2, Gd);
+    px(g, 42, y, 3, 2, '#155c29');
+  }
+  // lip
+  px(g, 2, 4, 52, 16, K);
+  px(g, 4, 6, 48, 12, G);
+  px(g, 4, 6, 48, 3, '#5fdc63');
+  px(g, 7, 6, 18, 3, Gl);
+  px(g, 9, 7, 7, 2, Gw);
+  px(g, 4, 15, 48, 3, Gd);
+  px(g, 24, 6, 3, 12, Gd);
+  px(g, 40, 9, 3, 8, '#279544');
+  px(g, 4, 19, 48, 2, K);
+  px(g, 6, 11, 3, 3, Gd);
+  px(g, 46, 10, 3, 3, '#155c29');
+  px(g, 10, 8, 3, 3, '#ffffff');
+}
 
 function drawShiitake(g: Ctx): void {
-  const K = '#1c120c';
   const b = 2;
   const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * b, y * b, w * b, h * b, c);
-  // feet
   R(3, 15, 4, 2, K);
   R(11, 15, 4, 2, K);
-  // stem
   R(5, 10, 8, 7, K);
   R(6, 10, 6, 6, '#f6e3bf');
   R(10, 11, 2, 4, '#d9b98a');
-  // face
   R(7, 11, 1, 2, K);
   R(10, 11, 1, 2, K);
   R(8, 13, 1, 1, '#e07a8a');
   R(10, 13, 1, 1, '#e07a8a');
-  // cap
   R(4, 1, 8, 1, K);
   R(2, 2, 12, 1, K);
   R(1, 3, 14, 4, K);
@@ -342,7 +952,6 @@ function drawShiitake(g: Ctx): void {
   R(3, 3, 10, 4, '#b5651d');
   R(2, 7, 12, 1, '#7f4314');
   R(5, 2, 4, 1, '#e09a4a');
-  // spots
   R(5, 4, 2, 2, '#fff3d6');
   R(10, 3, 2, 2, '#fff3d6');
   R(9, 6, 2, 1, '#fff3d6');
@@ -359,15 +968,14 @@ function drawSparkle(g: Ctx): void {
 }
 
 function drawStar(g: Ctx): void {
-  const K = '#3a2408';
   const Y = '#ffd23f';
   px(g, 6, 0, 2, 14, Y);
   px(g, 0, 6, 14, 2, Y);
   px(g, 3, 3, 8, 8, Y);
   px(g, 5, 5, 4, 4, '#fff6c2');
-  px(g, 6, 12, 2, 2, K);
-  px(g, 0, 6, 1, 2, K);
-  px(g, 13, 6, 1, 2, K);
+  px(g, 6, 12, 2, 2, '#3a2408');
+  px(g, 0, 6, 1, 2, '#3a2408');
+  px(g, 13, 6, 1, 2, '#3a2408');
 }
 
 function drawSmoke(g: Ctx): void {
@@ -408,387 +1016,338 @@ function drawRing(g: Ctx): void {
   g.stroke();
 }
 
-// ---------------------------------------------------------------- exits (classic green warp pipes)
+function drawPipOn(g: Ctx): void {
+  const ink = '#120c12';
+  px(g, 1, 0, 9, 1, ink);
+  px(g, 1, 10, 9, 1, ink);
+  px(g, 0, 1, 1, 9, ink);
+  px(g, 10, 1, 1, 9, ink);
+  px(g, 1, 1, 9, 9, '#ffd23f');
+  px(g, 1, 7, 9, 3, '#d99a1c');
+  px(g, 1, 1, 9, 2, '#ffe27a');
+  px(g, 2, 2, 3, 3, '#fff6c2');
+  px(g, 7, 7, 2, 2, '#b97c12');
+}
 
-export const PIPE_TEX_W = 64;
-export const PIPE_TEX_H = 84;
+function drawPipOff(g: Ctx): void {
+  const ink = '#0a0710';
+  px(g, 1, 0, 9, 1, ink);
+  px(g, 1, 10, 9, 1, ink);
+  px(g, 0, 1, 1, 9, ink);
+  px(g, 10, 1, 1, 9, ink);
+  px(g, 1, 1, 9, 9, '#8d83a0');
+  px(g, 2, 2, 7, 7, '#2d2538');
+  px(g, 3, 3, 5, 5, '#1a1424');
+  px(g, 2, 2, 7, 1, '#3a3048');
+}
 
-function drawPipe(g: Ctx): void {
-  const K = '#0e1a12';
-  const G = '#33b24a';
-  const Gl = '#8fef7a';
-  const Gd = '#1d7a36';
-  const Gw = '#e6ffd9';
-  // body
-  px(g, 9, 24, 46, 60, K);
-  px(g, 11, 24, 42, 60, G);
-  px(g, 15, 24, 8, 60, Gl);
-  px(g, 17, 24, 3, 60, Gw);
-  px(g, 45, 24, 8, 60, Gd);
-  px(g, 41, 24, 4, 60, '#279544');
-  // rivets
-  for (const y of [36, 52, 68]) {
-    px(g, 13, y, 3, 3, Gd);
-    px(g, 49, y, 3, 3, '#155c29');
+// ---------------------------------------------------------------- 8x6 maze background + foreground
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Corridor rectangles in world coords: cell junction + arms toward each open neighbor. */
+function corridorRects(): Rect[] {
+  const rects: Rect[] = [];
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      const cx = laneX(c);
+      const cy = laneY(r);
+      const x0 = GRID_X + c * CELL_W;
+      const y0 = GRID_Y + r * CELL_H;
+      const mask = openMask(c, r);
+      // junction chamber (always carved)
+      rects.push({ x: cx - V_LANE_HALF, y: cy - LANE_HALF, w: V_LANE_HALF * 2, h: LANE_HALF * 2 });
+      if (canMove(mask, 'left')) rects.push({ x: x0, y: cy - LANE_HALF, w: cx - V_LANE_HALF - x0, h: LANE_HALF * 2 });
+      if (canMove(mask, 'right')) rects.push({ x: cx + V_LANE_HALF, y: cy - LANE_HALF, w: x0 + CELL_W - (cx + V_LANE_HALF), h: LANE_HALF * 2 });
+      if (canMove(mask, 'up')) rects.push({ x: cx - V_LANE_HALF, y: y0, w: V_LANE_HALF * 2, h: cy - LANE_HALF - y0 });
+      if (canMove(mask, 'down')) rects.push({ x: cx - V_LANE_HALF, y: cy + LANE_HALF, w: V_LANE_HALF * 2, h: y0 + CELL_H - (cy + LANE_HALF) });
+    }
   }
-  // lip
-  px(g, 1, 6, 62, 20, K);
-  px(g, 3, 8, 58, 16, G);
-  px(g, 3, 8, 58, 4, '#5fdc63');
-  px(g, 6, 8, 22, 4, Gl);
-  px(g, 8, 9, 8, 2, Gw);
-  px(g, 3, 20, 58, 4, Gd);
-  px(g, 27, 8, 3, 16, Gd);
-  px(g, 46, 12, 3, 10, '#279544');
-  // lip top highlight line + bottom ink
-  px(g, 3, 24, 58, 2, K);
-  // bolts on lip
-  px(g, 5, 14, 4, 4, Gd);
-  px(g, 56, 14, 3, 4, '#155c29');
-  // shine sparkle
-  px(g, 12, 10, 3, 3, '#ffffff');
+  return rects;
 }
 
-// ---------------------------------------------------------------- background (static 1280x720)
-
-function isSolidCell(grid: boolean[][], c: number, r: number): boolean {
-  if (r < 0 || r >= grid.length || c < 0 || c >= grid[0]!.length) return true;
-  return grid[r]![c]!;
+function inRects(x: number, y: number, rects: readonly Rect[], pad = 0): boolean {
+  for (const r of rects) {
+    if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return true;
+  }
+  return false;
 }
 
-function drawSky(g: Ctx): void {
-  const grad = g.createLinearGradient(0, 0, 0, SURFACE_Y);
-  grad.addColorStop(0, '#3f8fe0');
-  grad.addColorStop(0.6, '#7cc4f2');
-  grad.addColorStop(1, '#c9ecff');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, VIEW_W, SURFACE_Y);
+function drawSkyAndMountain(g: Ctx): void {
+  // sky gradient
+  const sky = g.createLinearGradient(0, 0, 0, SURFACE_Y);
+  sky.addColorStop(0, '#4fa8f0');
+  sky.addColorStop(0.65, '#9ad4ff');
+  sky.addColorStop(1, '#dff2ff');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, VIEW_W, SURFACE_Y + 2);
   // sun
-  px(g, 1062, 30, 44, 44, '#ffe27a');
-  px(g, 1058, 34, 52, 36, '#ffe27a');
-  px(g, 1066, 26, 36, 52, '#ffe27a');
-  px(g, 1070, 34, 28, 28, '#fff6c2');
-  px(g, 1050, 16, 6, 10, '#ffe27a');
-  px(g, 1112, 22, 6, 12, '#ffe27a');
-  px(g, 1118, 46, 12, 6, '#ffe27a');
-  px(g, 1040, 46, 10, 6, '#ffe27a');
-  // blocky clouds
-  const cloud = (x: number, y: number, s: number) => {
-    px(g, x, y + 6 * s, 34 * s, 8 * s, '#ffffff');
-    px(g, x + 6 * s, y + 2 * s, 12 * s, 6 * s, '#ffffff');
-    px(g, x + 14 * s, y, 12 * s, 6 * s, '#ffffff');
-    px(g, x + 4 * s, y + 14 * s, 30 * s, 4 * s, '#d5e9f7');
+  circle(g, 1090, 46, 34, 'rgba(255,236,150,0.35)');
+  circle(g, 1090, 46, 24, '#ffe566');
+  circle(g, 1090, 46, 17, '#fff3b0');
+  // clouds
+  const cloud = (x: number, y: number, s: number): void => {
+    px(g, x, y, 44 * s, 9 * s, '#ffffff');
+    px(g, x + 8 * s, y - 6 * s, 22 * s, 8 * s, '#ffffff');
+    px(g, x + 28 * s, y - 3 * s, 18 * s, 6 * s, '#f1f9ff');
+    px(g, x + 4 * s, y + 7 * s, 40 * s, 3 * s, '#cfeaff');
   };
-  cloud(140, 26, 2);
-  cloud(420, 40, 1.5);
-  cloud(880, 24, 1.5);
-  cloud(1160, 76, 1);
-  // far mountains
-  const far = (x: number, w: number, h: number, color: string) => {
-    g.fillStyle = color;
-    g.beginPath();
-    g.moveTo(x, SURFACE_Y);
-    g.lineTo(x + w * 0.45, SURFACE_Y - h);
-    g.lineTo(x + w * 0.55, SURFACE_Y - h);
-    g.lineTo(x + w, SURFACE_Y);
-    g.closePath();
-    g.fill();
-  };
-  far(170, 220, 62, '#8fb4dc');
-  far(760, 260, 70, '#86aad4');
-  far(1100, 200, 54, '#9bbfe4');
-  // main mountain silhouette (surface above the underground cross-section)
-  g.fillStyle = '#6b4a33';
+  cloud(120, 36, 1.2);
+  cloud(430, 24, 0.9);
+  cloud(590, 64, 0.7);
+  cloud(1170, 22, 0.8);
+  // far hills
+  g.fillStyle = '#6f9ec0';
   g.beginPath();
-  g.moveTo(40, SURFACE_Y);
-  g.lineTo(300, 108);
-  g.lineTo(470, 56);
-  g.lineTo(560, 38);
-  g.lineTo(660, 30);
-  g.lineTo(760, 44);
-  g.lineTo(900, 86);
-  g.lineTo(1240, 124);
-  g.lineTo(1240, SURFACE_Y);
+  g.moveTo(0, SURFACE_Y);
+  g.lineTo(0, 92);
+  g.lineTo(110, 70);
+  g.lineTo(230, 96);
+  g.lineTo(320, 82);
+  g.lineTo(420, SURFACE_Y);
   g.closePath();
   g.fill();
-  // rock facets (gold-veined mountain face)
-  const facet = (x: number, y: number, w: number, h: number, c: string) => px(g, x, y, w, h, c);
-  facet(330, 100, 120, 10, '#7d5a3f');
-  facet(480, 66, 90, 8, '#7d5a3f');
-  facet(770, 58, 110, 9, '#5c3f2b');
-  facet(920, 92, 130, 10, '#7d5a3f');
-  facet(1110, 112, 100, 8, '#5c3f2b');
-  facet(600, 44, 70, 7, '#7d5a3f');
-  // snow cap
-  g.fillStyle = '#f6fbff';
+  g.fillStyle = '#5b86ab';
   g.beginPath();
-  g.moveTo(560, 38);
-  g.lineTo(660, 30);
-  g.lineTo(760, 44);
-  g.lineTo(790, 58);
-  g.lineTo(756, 52);
-  g.lineTo(736, 66);
-  g.lineTo(700, 52);
-  g.lineTo(668, 70);
-  g.lineTo(636, 54);
-  g.lineTo(600, 68);
-  g.lineTo(580, 56);
+  g.moveTo(1080, SURFACE_Y);
+  g.lineTo(1180, 78);
+  g.lineTo(1280, 92);
+  g.lineTo(1280, SURFACE_Y);
   g.closePath();
   g.fill();
-  px(g, 640, 40, 40, 6, '#d5e9fb');
-  // gold glints on the mountain face
-  for (const [gx, gy] of [
-    [430, 92],
-    [520, 86],
-    [840, 80],
-    [980, 106],
-    [1180, 122],
-    [360, 118],
-    [880, 100],
-    [700, 92],
+  // Gold Mountain silhouette (rocky, snow cap, gold veins)
+  const peak = (x0: number, base: number, top: number, w: number, fill: string, snow: string): void => {
+    const steps = 12;
+    for (let i = 0; i < steps; i += 1) {
+      const t = i / (steps - 1);
+      const halfW = (w / 2) * (1 - t * 0.92);
+      const y = base - (base - top) * t;
+      const stepH = (base - top) / steps + 1;
+      px(g, Math.round(x0 - halfW), Math.round(y), Math.round(halfW * 2), Math.ceil(stepH), fill);
+      if (t < 0.28) px(g, Math.round(x0 - halfW * 0.72), Math.round(y), Math.round(halfW * 1.44), Math.ceil(stepH), snow);
+    }
+  };
+  peak(690, 112, 34, 250, '#4d6a7a', '#e8f4fb');
+  peak(900, SURFACE_Y, 8, 340, '#7a5c3e', '#f4fbff');
+  // snow highlight + gold veins on the main peak
+  px(g, 872, 22, 56, 8, '#ffffff');
+  px(g, 848, 30, 104, 8, '#e8f4fb');
+  for (const [x, y, w, h] of [
+    [820, 76, 14, 4],
+    [860, 90, 20, 4],
+    [922, 68, 16, 4],
+    [982, 92, 18, 4],
+    [892, 54, 10, 3],
   ] as const) {
-    px(g, gx, gy, 8, 8, '#ffd23f');
-    px(g, gx + 2, gy + 2, 4, 4, '#fff6c2');
+    px(g, x, y, w, h, '#ffd23f');
+    px(g, x + 2, y, Math.max(2, w - 6), 2, '#fff2a8');
   }
-  // wooden sign posts + board for GOLD MOUNTAIN (text added by the scene)
-  px(g, 118, 104, 10, 36, '#5a3a20');
-  px(g, 292, 104, 10, 36, '#5a3a20');
-  px(g, 102, 62, 216, 46, '#2a1a10');
-  px(g, 106, 66, 208, 38, '#b07a3c');
-  px(g, 106, 66, 208, 5, '#d9a55a');
-  px(g, 106, 99, 208, 5, '#7a4d22');
-  px(g, 112, 72, 6, 6, '#ffe066');
-  px(g, 302, 72, 6, 6, '#ffe066');
-  px(g, 112, 92, 6, 6, '#ffe066');
-  px(g, 302, 92, 6, 6, '#ffe066');
-  // summit road strip (grass + gravel) across the top of the cross-section
-  px(g, WALL_L, SURFACE_Y - 14, WALL_R - WALL_L, 14, '#6b4a33');
-  px(g, WALL_L, SURFACE_Y - 6, WALL_R - WALL_L, 6, '#8a6a3e');
-  px(g, WALL_L, SURFACE_Y - 6, WALL_R - WALL_L, 2, '#c9a15a');
-  for (let x = WALL_L + 14; x < WALL_R - 10; x += 46) {
-    if (x > 112 && x < 318) continue;
-    px(g, x, SURFACE_Y - 12, 18, 4, '#5fc04a');
-    px(g, x + 4, SURFACE_Y - 15, 4, 4, '#7fe06a');
+  // signboard on the mountain face
+  px(g, 752, 66, 256, 42, K);
+  px(g, 756, 70, 248, 34, '#5a3418');
+  px(g, 760, 74, 240, 26, '#8a5a28');
+  px(g, 760, 74, 240, 3, '#c98a3a');
+  px(g, 786, 100, 8, 16, '#3a2412');
+  px(g, 966, 100, 8, 16, '#3a2412');
+  // road strip (surface at SURFACE_Y, rock cap starts below)
+  px(g, 0, SURFACE_Y, VIEW_W, ROCK_TOP_Y - SURFACE_Y, '#5a4030');
+  px(g, 0, SURFACE_Y, VIEW_W, 2, '#e2b567');
+  px(g, 0, SURFACE_Y + 2, VIEW_W, 3, '#7c5a3e');
+  for (let x = 0; x < VIEW_W; x += 28) {
+    px(g, x + 4, SURFACE_Y + 7, 14, 4, '#3d2a1d');
+    if ((x / 28) % 3 === 0) px(g, x + 22, SURFACE_Y + 5, 3, 3, '#ffd23f');
   }
-  for (let x = WALL_L + 24; x < WALL_R - 10; x += 30) px(g, x, SURFACE_Y - 4, 12, 2, '#5a4224');
+  px(g, 0, ROCK_TOP_Y - 2, VIEW_W, 2, K);
 }
 
-function drawUnderground(g: Ctx): void {
-  const grid = buildOccupancyGrid();
-  const cols = VIEW_W / CELL;
-  const rows = VIEW_H / CELL;
-  // tunnel air palette by depth band
-  const airBase = (r: number): string => {
-    if (r <= 13) return '#2a1e22'; // A corridor
-    if (r <= 19) return '#231b27'; // B
-    if (r <= 25) return '#1d1829'; // C
-    return '#181524'; // D
-  };
-  const rockBase = (r: number): string => {
-    if (r <= 9) return '#6a4a30';
-    if (r <= 15) return '#5c3f2e';
-    if (r <= 21) return '#4f3930';
-    if (r <= 27) return '#433231';
-    return '#382b2e';
-  };
-  const AIR = '#0e0c14';
-  g.fillStyle = AIR;
-  g.fillRect(0, SURFACE_Y, VIEW_W, VIEW_H - SURFACE_Y);
-
-  for (let r = 7; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      const x = c * CELL;
-      const y = r * CELL;
-      const h = hash(c + 11, r + 7);
-      if (isSolidCell(grid, c, r)) {
-        // rock block
-        const base = rockBase(r);
-        px(g, x, y, CELL, CELL, base);
-        px(g, x, y, CELL, 2, r <= 8 ? '#8a6a44' : '#7a5a48');
-        px(g, x, y, 2, CELL, '#6b4f44');
-        px(g, x + CELL - 2, y, 2, CELL, '#2a1f24');
-        px(g, x, y + CELL - 2, CELL, 2, '#221920');
-        // block seams
-        px(g, x + CELL - 1, y + 2, 1, CELL - 4, 'rgba(0,0,0,0.25)');
-        px(g, x + 2, y + CELL - 1, CELL - 4, 1, 'rgba(0,0,0,0.25)');
-        if (h % 5 === 0) px(g, x + 4, y + 6, 8, 3, 'rgba(255,255,255,0.08)');
-        if (h % 7 === 0) px(g, x + 10, y + 9, 3, 3, 'rgba(0,0,0,0.25)');
-        // gold ore flecks
-        if (r >= 10 && h % 9 === 0) {
-          px(g, x + 4, y + 7, 5, 5, '#d9a521');
-          px(g, x + 6, y + 5, 4, 4, '#ffd23f');
-          px(g, x + 7, y + 8, 3, 3, '#fff6c2');
-          px(g, x + 12, y + 12, 3, 3, '#ffd23f');
-        } else if (r >= 10 && h % 11 === 0) {
-          px(g, x + 9, y + 10, 4, 4, '#7c5cff');
-          px(g, x + 11, y + 8, 3, 3, '#bda6ff');
-          px(g, x + 12, y + 11, 2, 2, '#ffffff');
-        } else if (r >= 10 && h % 13 === 0) {
-          px(g, x + 5, y + 11, 3, 3, '#3fd0c9');
-          px(g, x + 7, y + 9, 2, 2, '#b8fff6');
-        }
-        if (h % 17 === 0) {
-          // crack
-          px(g, x + 3, y + 4, 7, 1, 'rgba(0,0,0,0.35)');
-          px(g, x + 9, y + 5, 1, 6, 'rgba(0,0,0,0.35)');
-          px(g, x + 10, y + 10, 5, 1, 'rgba(0,0,0,0.3)');
-        }
-      } else {
-        // tunnel air
-        px(g, x, y, CELL, CELL, airBase(r));
-        if (h % 4 === 0) px(g, x + 3, y + 4, 10, 8, 'rgba(255,255,255,0.025)');
-        if (h % 6 === 0) px(g, x + 12, y + 12, 5, 3, 'rgba(0,0,0,0.18)');
-        // ceiling shadow when rock is above
-        if (isSolidCell(grid, c, r - 1) && r > 7) {
-          px(g, x, y, CELL, 5, 'rgba(0,0,0,0.38)');
-          px(g, x, y + 5, CELL, 3, 'rgba(0,0,0,0.16)');
-          // hanging lantern every few ceiling cells
-          if (c % 8 === 5 && y > ROCK_TOP_Y + 30) {
-            px(g, x + 9, y, 2, 9, '#0c0a10');
-            px(g, x + 6, y + 9, 8, 2, '#3a2a1c');
-            px(g, x + 5, y + 11, 10, 10, '#ffd76a');
-            px(g, x + 7, y + 13, 6, 6, '#fff6c2');
-            px(g, x + 4, y + 21, 12, 2, '#3a2a1c');
-            const grad = g.createRadialGradient(x + 10, y + 16, 2, x + 10, y + 16, 46);
-            grad.addColorStop(0, 'rgba(255,214,106,0.28)');
-            grad.addColorStop(1, 'rgba(255,214,106,0)');
-            g.fillStyle = grad;
-            g.fillRect(x + 10 - 46, y + 16 - 46, 92, 92);
-          }
-        }
-        // floor-side wooden support posts on room edges near hatches (decoration)
+function drawRockAndTunnels(g: Ctx): void {
+  // solid rock fill
+  px(g, 0, ROCK_TOP_Y, VIEW_W, VIEW_H - ROCK_TOP_Y, '#46332a');
+  // strata bands + texture
+  for (let y = ROCK_TOP_Y; y < VIEW_H; y += 12) {
+    const band = (Math.floor(y / 12) + Math.floor(hash(3, Math.floor(y / 12)) % 3)) % 2;
+    px(g, 0, y, VIEW_W, 1, band === 0 ? '#523c31' : '#3c2c25');
+    if (hash(7, Math.floor(y / 12)) % 4 === 0) px(g, 0, y + 4, VIEW_W, 2, '#3f2e27');
+  }
+  // rock blocks in the grid cells (subtle brick/rock patches)
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      const x0 = GRID_X + c * CELL_W;
+      const y0 = GRID_Y + r * CELL_H;
+      for (let k = 0; k < 5; k += 1) {
+        const hx = x0 + (hash(c * 31 + k, r * 17 + 3) % (CELL_W - 24));
+        const hy = y0 + (hash(c * 13 + 5, r * 29 + k) % (CELL_H - 16));
+        const hh = hash(c + k, r * 7 + 1) % 4;
+        if (hh === 0) px(g, hx, hy, 18, 9, '#503a2f');
+        else if (hh === 1) px(g, hx, hy, 10, 6, '#3b2a23');
+        else if (hh === 2) px(g, hx, hy, 14, 3, '#5c4436');
       }
     }
   }
+  // ore flecks in the rock
+  for (let i = 0; i < 180; i += 1) {
+    const ox = hash(i, 11) % VIEW_W;
+    const oy = ROCK_TOP_Y + 6 + (hash(i, 23) % (VIEW_H - ROCK_TOP_Y - 12));
+    const kind = i % 5;
+    const col = kind === 0 ? '#ffd23f' : kind === 1 ? '#ffbf3f' : kind === 2 ? '#b996ff' : kind === 3 ? '#6fe0d0' : '#ffe98a';
+    px(g, ox, oy, 4, 3, col);
+    px(g, ox + 1, oy, 2, 1, '#fff6c2');
+  }
 
-  // hatch ladders: subtle rungs on the hatch shaft walls
-  for (const h of HATCHES) {
-    for (let y = h.y + SLAB_H + 8; y < h.y + 104; y += 18) {
-      px(g, h.x0 + 3, y, 9, 3, 'rgba(208,160,96,0.55)');
-      px(g, h.x1 - 12, y, 9, 3, 'rgba(208,160,96,0.55)');
+  const rects = corridorRects();
+  // rim highlight around the tunnel system (slightly expanded union)
+  g.fillStyle = '#8a6a4c';
+  for (const r of rects) g.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  g.fillStyle = '#241b1e';
+  for (const r of rects) g.fillRect(r.x, r.y, r.w, r.h);
+
+  // clip to tunnel network and paint depth shading, floor strips, start/checker marks
+  g.save();
+  g.beginPath();
+  for (const r of rects) g.rect(r.x, r.y, r.w, r.h);
+  g.clip();
+  // horizontal gradient/tint by row
+  for (let r = 0; r < ROWS; r += 1) {
+    const cy = laneY(r);
+    px(g, 0, cy - LANE_HALF - 2, VIEW_W, LANE_HALF * 2 + 4, r % 2 === 0 ? '#251b1f' : '#2a1f22');
+    // ceiling shadow and floor line for horizontal corridors
+    px(g, 0, cy - LANE_HALF, VIEW_W, 4, '#181215');
+    px(g, 0, cy + LANE_HALF - 4, VIEW_W, 4, '#1a1316');
+    px(g, 0, cy + LANE_HALF - 1, VIEW_W, 2, '#3c2c2a');
+  }
+  for (let c = 0; c < COLS; c += 1) {
+    const cx = laneX(c);
+    px(g, cx - V_LANE_HALF, 0, 3, VIEW_H, '#181215');
+    px(g, cx + V_LANE_HALF - 3, 0, 3, VIEW_H, '#181215');
+    px(g, cx - V_LANE_HALF, 0, V_LANE_HALF * 2, VIEW_H, 'rgba(20,14,18,0.16)');
+  }
+  // faint lane guide dashes along horizontal lanes (offset from cell centres/pickups)
+  for (let r = 0; r < ROWS; r += 1) {
+    const cy = laneY(r);
+    for (let c = 0; c < COLS; c += 1) {
+      const x0 = GRID_X + c * CELL_W;
+      px(g, x0 + 8, cy + 20, 10, 2, '#3a2b2c');
+      px(g, x0 + CELL_W - 18, cy + 20, 10, 2, '#3a2b2c');
     }
   }
-  // wooden support frames under the ceiling next to each hatch (visual wayfinding)
-  for (const h of HATCHES) {
-    for (const x of [h.x0 - 12, h.x1 + 4]) {
-      px(g, x, h.y + SLAB_H, 8, 34, '#6b4423');
-      px(g, x, h.y + SLAB_H, 3, 34, '#96622f');
-      px(g, x - 6, h.y + SLAB_H, 20, 6, '#4a2f18');
+  // start markings: checkered line between the two bottom-row start cells
+  const startY = laneY(5);
+  const startX = GRID_X + 4 * CELL_W;
+  for (let row = 0; row < 10; row += 1) {
+    for (let col = 0; col < 2; col += 1) {
+      px(g, startX - 4 + col * 4, startY - LANE_HALF + 2 + row * 6, 4, 5, (row + col) % 2 === 0 ? '#f2f4f8' : '#141018');
     }
   }
-  // start chamber dressing on D: two lamp posts + chamber sign board
-  for (const lx of [452, 828]) {
-    px(g, lx, FLOOR_D - 62, 6, 62, '#3a2a1c');
-    px(g, lx - 6, FLOOR_D - 70, 18, 12, '#2a1c12');
-    px(g, lx - 3, FLOOR_D - 67, 12, 8, '#ffd76a');
-    const grad = g.createRadialGradient(lx + 3, FLOOR_D - 62, 2, lx + 3, FLOOR_D - 62, 84);
-    grad.addColorStop(0, 'rgba(255,214,106,0.22)');
-    grad.addColorStop(1, 'rgba(255,214,106,0)');
-    g.fillStyle = grad;
-    g.fillRect(lx + 3 - 84, FLOOR_D - 62 - 84, 168, 168);
+  // start pads under P1/P2
+  for (const side of ['left', 'right'] as const) {
+    const s = STARTS[side];
+    const col = side === 'left' ? '#ff5a5a' : '#6fe08a';
+    px(g, s.x - 24, laneY(5) + LANE_HALF - 7, 48, 3, col);
+    px(g, s.x - 16, laneY(5) + LANE_HALF - 11, 32, 3, col);
   }
-  // background mine pillars in the long D tunnel (between the start chamber and the hatches)
-  for (const px0 of [120, 640, 1160]) {
-    px(g, px0, FLOOR_D - 104, 14, 104, '#3b2a1f');
-    px(g, px0 + 2, FLOOR_D - 104, 4, 104, '#5a4030');
-    px(g, px0 - 8, FLOOR_D - 104, 30, 8, '#2a1c14');
+  g.restore();
+
+  // timber supports at cell-junction corners (drawn on rock outside tunnels)
+  for (let r = 0; r < ROWS; r += 1) {
+    for (let c = 0; c < COLS; c += 1) {
+      const cx = laneX(c);
+      const cy = laneY(r);
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          const px0 = cx + sx * (V_LANE_HALF + 7);
+          const py0 = cy + sy * (LANE_HALF + 7);
+          if (!inRects(px0, py0, rects, 4)) {
+            px(g, px0 - 4, py0 - 10, 8, 20, K);
+            px(g, px0 - 3, py0 - 9, 6, 18, '#8a5a30');
+            px(g, px0 - 3, py0 - 9, 2, 18, '#b97a3a');
+            px(g, px0 - 5, py0 - 12, 10, 4, K);
+            px(g, px0 - 4, py0 - 11, 8, 2, '#c98a3a');
+          }
+        }
+      }
+    }
   }
-  // gold deposit clusters in the bedrock under D
-  for (const [gx, gy] of [
-    [90, 660],
-    [340, 676],
-    [700, 668],
-    [980, 674],
-    [1190, 660],
-  ] as const) {
-    px(g, gx, gy, 26, 14, '#1a1218');
-    px(g, gx + 4, gy + 3, 8, 6, '#ffd23f');
-    px(g, gx + 14, gy + 5, 7, 5, '#d9a521');
-    px(g, gx + 9, gy + 2, 4, 3, '#fff6c2');
-    px(g, gx + 20, gy + 8, 4, 3, '#ffd23f');
-  }
+  // rock cap top lip highlight
+  px(g, 0, ROCK_TOP_Y, VIEW_W, 3, '#6b4d38');
+  px(g, 0, ROCK_TOP_Y + 3, VIEW_W, 1, '#3a2a22');
+  // side frames
+  px(g, 0, ROCK_TOP_Y, 4, VIEW_H - ROCK_TOP_Y, '#2a1c16');
+  px(g, VIEW_W - 4, ROCK_TOP_Y, 4, VIEW_H - ROCK_TOP_Y, '#2a1c16');
+  // bottom bedrock lip
+  px(g, 0, VIEW_H - 4, VIEW_W, 4, '#1a1214');
+  px(g, 0, VIEW_H - 10, VIEW_W, 2, '#5c4436');
 }
 
-function drawBackdrop(g: Ctx): void {
-  drawUnderground(g);
-  drawSky(g);
-}
-
-function drawForeground(g: Ctx): void {
-  const K = '#120d12';
-  const band = (x: number, y: number, w: number) => {
-    if (w <= 0) return;
-    // road strip (top of the slab, under the wheels of the tunnel above)
-    px(g, x, y + 2, w, 6, '#3a2a1c');
-    px(g, x, y + 2, w, 2, '#e2b567');
-    px(g, x, y + 6, w, 2, '#271a10');
-    for (let tx = x + 6; tx < x + w - 4; tx += 24) px(g, tx, y + 3, 8, 4, '#1d130c');
-    // rock face + ink edges (10 px: keeps the slab clip shallow so cars show almost in full)
-    px(g, x, y + 8, w, 10, '#4a372d');
-    px(g, x, y + 8, w, 2, '#6f5440');
-    px(g, x, y + 16, w, 2, K);
-    // short blocky teeth along the bottom lip
-    for (let tx = x; tx < x + w; tx += CELL) {
-      const h = hash(Math.floor(tx / CELL) + 3, Math.floor(y / CELL) + 5) % 4;
-      if (h === 0) px(g, tx + 4, y + 18, 10, 2, '#4a372d');
-      else if (h === 1) px(g, tx + 8, y + 18, 6, 3, '#3f2e27');
-    }
+function drawLanternsAndOre(g: Ctx): void {
+  // side frame lanterns (warm glow + blocky lamp)
+  const lamp = (x: number, y: number): void => {
+    circle(g, x, y, 16, 'rgba(255,190,80,0.10)');
+    circle(g, x, y, 9, 'rgba(255,200,100,0.16)');
+    px(g, x - 4, y - 5, 8, 10, K);
+    px(g, x - 3, y - 4, 6, 8, '#ffcf5a');
+    px(g, x - 2, y - 3, 2, 4, '#fff6c2');
+    px(g, x - 5, y - 7, 10, 2, '#3a2a22');
   };
-  // slab road bands with hatch holes
-  for (const level of ['A', 'B', 'C'] as const) {
-    const y = level === 'A' ? FLOOR_A : level === 'B' ? FLOOR_B : FLOOR_C;
-    let cursor = WALL_L;
-    for (const h of HATCHES.filter((hh) => hh.level === level).sort((a, b) => a.x0 - b.x0)) {
-      band(cursor, y, h.x0 - cursor);
-      // hatch jamb edges
-      px(g, h.x0 - 3, y + 2, 3, 16, '#6f5440');
-      px(g, h.x1, y + 2, 3, 16, '#6f5440');
-      cursor = h.x1;
+  for (let r = 0; r < ROWS; r += 1) {
+    const y = laneY(r);
+    lamp(30, y - 26);
+    lamp(VIEW_W - 30, y - 26);
+  }
+  // gold/teal ore clusters in the rock frame strips
+  for (let r = 0; r < ROWS; r += 1) {
+    const y = laneY(r) + 22;
+    for (const x of [44, VIEW_W - 44]) {
+      px(g, x, y, 10, 6, '#3a2a22');
+      px(g, x + 2, y + 1, 6, 4, '#ffd23f');
+      px(g, x + 3, y + 1, 2, 2, '#fff6c2');
     }
-    band(cursor, y, WALL_R - cursor);
   }
-  // lowest floor road (top of the bedrock)
-  band(WALL_L, FLOOR_D, WALL_R - WALL_L);
-  // top rock lip (ceiling of the top tunnel)
-  px(g, WALL_L, ROCK_TOP_Y - 12, WALL_R - WALL_L, 12, '#5c3f2e');
-  px(g, WALL_L, ROCK_TOP_Y - 12, WALL_R - WALL_L, 3, '#86633f');
-  px(g, WALL_L, ROCK_TOP_Y - 2, WALL_R - WALL_L, 2, K);
-  for (let tx = WALL_L; tx < WALL_R; tx += CELL) {
-    const h = hash(Math.floor(tx / CELL) + 17, 9) % 4;
-    if (h === 0) px(g, tx + 3, ROCK_TOP_Y, 10, 3, '#5c3f2e');
-    else if (h === 1) px(g, tx + 9, ROCK_TOP_Y, 6, 2, '#4a3328');
-  }
-  // side wall inner faces
-  px(g, WALL_L - 4, ROCK_TOP_Y, 4, FLOOR_D - ROCK_TOP_Y + 18, '#2a1c14');
-  px(g, WALL_R, ROCK_TOP_Y, 4, FLOOR_D - ROCK_TOP_Y + 18, '#2a1c14');
 }
 
 // ---------------------------------------------------------------- decorative twinkles (static spec positions)
 
-/** Gold twinkles placed at fixed tunnel-air spots (scene animates their alpha/scale). */
+/** Gold twinkles placed at fixed rock-air spots (scene animates their alpha/scale). */
 export const GOLD_TWINKLES: readonly { x: number; y: number; phase: number }[] = [
-  { x: 180, y: 586, phase: 0.2 },
-  { x: 420, y: 470, phase: 1.1 },
-  { x: 760, y: 592, phase: 2.3 },
-  { x: 1120, y: 470, phase: 0.7 },
-  { x: 300, y: 350, phase: 1.9 },
-  { x: 700, y: 358, phase: 2.8 },
-  { x: 980, y: 356, phase: 0.4 },
-  { x: 120, y: 238, phase: 1.5 },
-  { x: 620, y: 238, phase: 2.0 },
-  { x: 1000, y: 238, phase: 3.1 },
-  { x: 520, y: 598, phase: 2.6 },
-  { x: 880, y: 600, phase: 1.3 },
-  { x: 1130, y: 598, phase: 0.9 },
-  { x: 640, y: 116, phase: 0.5 },
-  { x: 860, y: 104, phase: 1.8 },
-  { x: 380, y: 112, phase: 2.4 },
+  { x: 30, y: 250, phase: 0.2 },
+  { x: 1250, y: 330, phase: 1.1 },
+  { x: 30, y: 450, phase: 2.3 },
+  { x: 1250, y: 540, phase: 0.7 },
+  { x: 30, y: 640, phase: 1.9 },
+  { x: 640, y: 143, phase: 2.8 },
+  { x: 350, y: 143, phase: 0.4 },
+  { x: 1000, y: 143, phase: 1.5 },
+  { x: 1250, y: 190, phase: 2.0 },
+  { x: 44, y: 360, phase: 3.1 },
+  { x: 1228, y: 250, phase: 2.6 },
+  { x: 44, y: 560, phase: 1.3 },
+  { x: 1228, y: 620, phase: 0.9 },
+  { x: 900, y: 143, phase: 0.5 },
+  { x: 540, y: 143, phase: 1.8 },
+  { x: 200, y: 700, phase: 2.4 },
 ];
+
+function drawForeground(g: Ctx): void {
+  // transparent overlay drawn above cars: only outer frame trim + road curb lip (never over lane cars)
+  px(g, 0, SURFACE_Y, VIEW_W, 2, '#ffe09a');
+  px(g, 0, ROCK_TOP_Y - 2, VIEW_W, 2, K);
+  px(g, 0, ROCK_TOP_Y, 4, VIEW_H - ROCK_TOP_Y, '#1a1214');
+  px(g, VIEW_W - 4, ROCK_TOP_Y, 4, VIEW_H - ROCK_TOP_Y, '#1a1214');
+  px(g, 0, VIEW_H - 4, VIEW_W, 4, '#120d10');
+}
 
 // ---------------------------------------------------------------- build
 
 export function buildTextures(scene: Phaser.Scene): void {
-  canvasTexture(scene, TEX.bg, VIEW_W, VIEW_H, drawBackdrop);
+  canvasTexture(scene, TEX.bg, VIEW_W, VIEW_H, (g) => {
+    drawSkyAndMountain(g);
+    drawRockAndTunnels(g);
+    drawLanternsAndOre(g);
+  });
   canvasTexture(scene, TEX.fg, VIEW_W, VIEW_H, drawForeground);
   canvasTexture(scene, TEX.pipe, PIPE_TEX_W, PIPE_TEX_H, drawPipe);
   canvasTexture(scene, TEX.pipeGlow, 128, 128, (g) => drawGlow(g, 128, '150,255,120', 0.5));
@@ -803,31 +1362,15 @@ export function buildTextures(scene: Phaser.Scene): void {
   canvasTexture(scene, TEX.glow, 96, 96, (g) => drawGlow(g, 96, '255,220,120', 0.55));
   canvasTexture(scene, TEX.confetti, 8, 6, (g) => px(g, 0, 0, 8, 6, '#ffffff'));
   canvasTexture(scene, TEX.px, 4, 4, (g) => px(g, 0, 0, 4, 4, '#ffffff'));
-  for (const hero of ['mario', 'luigi', 'peach', 'daisy'] as const) {
-    canvasTexture(scene, TEX.driver(hero), DRIVER_SIZE, DRIVER_SIZE, (g) => drawDriver(g, hero));
+  for (const hero of HEROES) {
+    canvasTexture(scene, TEX.car(hero, 'side'), CAR_SIDE_W, CAR_SIDE_H, SIDE_DRAW[hero]);
+    canvasTexture(scene, TEX.car(hero, 'rear'), CAR_TALL_W, CAR_TALL_H, REAR_DRAW[hero]);
+    canvasTexture(scene, TEX.car(hero, 'front'), CAR_TALL_W, CAR_TALL_H, FRONT_DRAW[hero]);
   }
-  TURTLE_STARTS.forEach((t, i) => {
-    const body = `#${t.color.toString(16).padStart(6, '0')}`;
-    const dark = shade(t.color, -0.42);
-    const light = shade(t.color, 0.35);
-    const shell = i === 0 ? '#3fae4c' : i === 1 ? '#3fa0c8' : '#4fbf5a';
-    const shellDark = i === 0 ? '#247a33' : i === 1 ? '#2a6f96' : '#2c8a3c';
-    const shellLight = i === 0 ? '#9be07a' : i === 1 ? '#9be0ef' : '#a8ef8a';
-    // tint each turtle's shell so the three karts read as distinct villains
-    canvasTexture(scene, TEX.turtle(i), TURTLE_TEX_W, TURTLE_TEX_H, (g) => {
-      drawTurtleKart(g, body, dark, light, shell, shellDark, shellLight);
-      // per-turtle number flag on the spoiler
-      const flag = i === 0 ? '#ffe066' : i === 1 ? '#9be0ef' : '#ffb3d9';
-      px(g, 26, 30, 10, 8, '#141018');
-      px(g, 28, 32, 6, 4, flag);
-    });
+  TURTLE_STARTS.forEach((_, i) => {
+    const p = turtlePalette(i);
+    canvasTexture(scene, TEX.turtle(i, 'side'), CAR_SIDE_W, CAR_SIDE_H, (g) => drawTurtleSide(g, p));
+    canvasTexture(scene, TEX.turtle(i, 'rear'), CAR_TALL_W, CAR_TALL_H, (g) => drawTurtleRear(g, p));
+    canvasTexture(scene, TEX.turtle(i, 'front'), CAR_TALL_W, CAR_TALL_H, (g) => drawTurtleFront(g, p));
   });
-}
-
-function shade(color: number, amount: number): string {
-  const r = (color >> 16) & 0xff;
-  const g = (color >> 8) & 0xff;
-  const b = color & 0xff;
-  const f = (v: number) => Math.max(0, Math.min(255, Math.round(amount < 0 ? v * (1 + amount) : v + (255 - v) * amount)));
-  return `#${((1 << 24) | (f(r) << 16) | (f(g) << 8) | f(b)).toString(16).slice(1)}`;
 }

@@ -1,83 +1,86 @@
 import Phaser from 'phaser';
 import type { Difficulty, HudState, PlayerId, Winner } from '../../engine/types';
-import { PLAYERS, PLAYER_IDS } from '../../engine/config';
+import { PLAYERS } from '../../engine/config';
 import { makeResult } from '../../engine/result';
 import {
-  CAR_DRAW_H,
-  CAR_SRC,
-  CAR_SPRITE_OFFSET_Y,
-  CAR_TEX,
-  DRIVER_ANCHORS,
-  DRIVER_SIZE,
-  DRIVER_TOP_LIMIT,
+  CAR_SIDE_H,
   GOLD_TWINKLES,
+  PICKUP_SCALE,
   TEX,
-  TURTLE_TEX_H,
-  TURTLE_TEX_W,
   buildTextures,
-  carDisplayWidth,
 } from './art';
 import type { Sfx } from './sfx';
 import {
-  CAR,
-  CAR_BOUNDS,
-  EXITS,
-  GAMEPLAY_KEY_CODES,
-  INTRO_MS,
+  CAR_SPEED,
+  CONTACT_DIST,
   MATCH_END_MS,
+  CELL_H,
+  CELL_W,
+  COLS,
+  EXITS,
+  EXIT_RADIUS,
+  GAMEPLAY_KEY_CODES,
+  GRID_X,
+  GRID_Y,
+  INTRO_HINTS,
+  INTRO_MS,
   MAX_HP,
   MAX_ROUNDS,
   PICKUPS,
+  PICKUP_POINTS,
+  PICKUP_RADIUS,
   PLAYER_IFRAMES_MS,
-  PLAYER_RECOIL_VX,
-  PLAYER_RECOIL_VY,
+  PLAYER_RECOIL_PX,
+  RECOIL_DECAY_MS,
   ROUNDS_TO_WIN,
   ROUND_END_MS,
-  SIDE_KEY_CODES,
+  ROWS,
   SIDES,
-  SOLIDS,
   STARTS,
   SURFACE_Y,
   TIME_LIMITS_MS,
   TURTLE_CONTACT_X_MS,
   TURTLE_DAMAGE,
-  TURTLE_REPLAN_MS,
+  TURTLE_RECOIL_PX,
+  TURTLE_SPEED,
   TURTLE_STARTS,
   TURTLE_WAIT_Y_MS,
-  TURTLE_SPEED,
   VIEW_H,
   VIEW_W,
   advanceContactWindup,
+  advanceTurtleWait,
   applyRoundOutcome,
+  bufferTap,
   buildHud,
-  buildWaypointGraph,
-  carBox,
-  carTouchesPickup,
+  clearTapBuffer,
+  collectPickupScore,
   contactProgress,
+  createTapBuffer,
+  createWalker,
   decideMatchWinner,
-  exitTouched,
-  getWaypoint,
+  distBetween,
+  firstStepTowards,
   heroMap,
   heroSide,
   initialMatchState,
-  INTRO_HINTS,
   isMatchDecided,
-  makeCarState,
+  isTurtleWaiting,
+  keyToSideDir,
   matchFinishReason,
-  nearestWaypointId,
-  rectsOverlap,
+  nearestCell,
+  pickDirFromHeld,
   resolveRaceEnd,
-  resolveRound,
-  roomBoundsAt,
-  stepToward,
   roundChipText,
-  shortestWaypointPath,
-  sideAxis,
   sideHero,
-  stepCar,
+  stepBufferedWalker,
+  stepWalker,
   waitProgress,
+  walkerFacing,
+  walkerMoving,
+  walkerView,
+  walkersInContact,
   winPips,
-  type CarState,
+  type Dir,
   type ExitSpec,
   type Facing,
   type MatchState,
@@ -86,9 +89,10 @@ import {
   type RoundKind,
   type RoundOutcome,
   type ScorePair,
+  type TapBuffer,
   type Side,
-  type TurtleStart,
-  type WaypointStep,
+  type ViewKind,
+  type WalkerState,
 } from './rules';
 
 export const SCENE_KEY = 'gold-mountain';
@@ -97,13 +101,13 @@ const FONT = '"Press Start 2P", monospace';
 /** Longest frame step the simulation takes; longer hitches are dropped instead of teleporting anything. */
 const MAX_FRAME_MS = 100;
 
-/** Depth bands: bg 0, twinkles 4, exit glow 9, pipes 10, pickups 12, turtles 19, cars 20, FG rock 40, surface car 46, nameplates 60, telegraphs 72, floaters 80, FX 84, chips 100, banners 120+. */
+/** Depth bands: bg 0, twinkles 4, exit glow 9, pipes 10, pickups 12, turtles 14, cars 22, fg 40, surface 46, nameplates 60, telegraphs 72, floaters 80, FX 84, chips 100, banners 118+. */
 const D_BG = 0;
 const D_TWINKLE = 4;
 const D_GLOW = 9;
 const D_PIPE = 10;
 const D_PICKUP = 12;
-const D_TURTLE = 14; // + y * 0.01 for y-sorting (never exceeds the FG/car/UI bands)
+const D_TURTLE = 14;
 const D_CAR = 22;
 const D_FG = 40;
 const D_SURFACE = 46;
@@ -118,7 +122,7 @@ const D_BANNER = 120;
 const HERO_TEXT_COLOR: Record<PlayerId, string> = { mario: '#ff8f8f', luigi: '#9be59a', peach: '#ffb0dc', daisy: '#ffd27a' };
 const HERO_NUM: Record<PlayerId, number> = { mario: 0xe53935, luigi: 0x2e9e3e, peach: 0xff86c2, daisy: 0xffb52e };
 const CONFETTI_COLORS = [0xff86c2, 0xffd23f, 0x7fe0ff, 0x9be07a, 0xffffff, 0xff9a4a];
-const SURFACE_SCALE = 0.78;
+const SURFACE_SCALE = 0.9;
 
 export interface GoldMountainConfig {
   difficulty: Difficulty;
@@ -147,16 +151,20 @@ export interface PlayerSnapshot {
   id: PlayerId;
   side: Side;
   tag: 'P1' | 'P2';
+  col: number;
+  row: number;
   x: number;
   y: number;
-  vx: number;
-  vy: number;
-  grounded: boolean;
+  dir: Dir | null;
+  viewDir: Dir;
+  view: ViewKind;
+  moving: boolean;
+  facing: Facing;
   alive: boolean;
   out: boolean;
   escaped: boolean;
-  facing: Facing;
   hp: number;
+  score: number;
   iframesMs: number;
   contactMs: number;
   touchingExit: boolean;
@@ -166,17 +174,37 @@ export interface PlayerSnapshot {
 export interface TurtleSnapshot {
   id: string;
   name: string;
+  color: number;
+  col: number;
+  row: number;
   x: number;
   y: number;
-  node: string;
-  next: string | null;
+  dir: Dir | null;
+  viewDir: Dir;
+  view: ViewKind;
+  moving: boolean;
+  facing: Facing;
+  state: 'chase' | 'wait' | 'idle';
   waitMs: number;
   chasing: boolean;
   targetId: PlayerId | null;
+  targetSide: Side | null;
   contactWith: Side[];
+  contact: Side[];
   contactMs: { left: number; right: number };
-  path: string[];
-  pursuing: boolean;
+  nextCol: number;
+  nextRow: number;
+  progress: number;
+}
+
+export interface MazeSnapshot {
+  cols: number;
+  rows: number;
+  cellW: number;
+  cellH: number;
+  gridX: number;
+  gridY: number;
+  starts: Record<Side, { col: number; row: number; x: number; y: number; dir: Dir }>;
 }
 
 export interface GoldMountainSnapshot {
@@ -189,9 +217,11 @@ export interface GoldMountainSnapshot {
   leftHero: PlayerId;
   rightHero: PlayerId;
   sides: { left: PlayerId; right: PlayerId };
+  roster: { leftHero: PlayerId; rightHero: PlayerId };
   heroControls: Record<string, { move: string; jump: string; attack: string }>;
   wins: Record<PlayerId, number>;
   roundWins: { left: number; right: number };
+  points: Record<PlayerId, number>;
   totalPoints: Record<PlayerId, number>;
   totals: { left: number; right: number };
   roundPoints: Record<PlayerId, number>;
@@ -199,8 +229,9 @@ export interface GoldMountainSnapshot {
   maxHp: Record<PlayerId, number>;
   players: PlayerSnapshot[];
   turtles: TurtleSnapshot[];
-  pickups: { id: string; x: number; y: number; value: number; collected: boolean; collectedBy: PlayerId | null }[];
-  exits: { id: string; label: string; x: number; y: number; level: string; room: string; rect: { x: number; y: number; w: number; h: number } }[];
+  pickups: { id: string; col: number; row: number; x: number; y: number; value: number; collected: boolean; collectedBy: PlayerId | null }[];
+  exits: { id: string; label: string; col: number; row: number; x: number; y: number }[];
+  maze: MazeSnapshot;
   matchWinner: Winner | null;
   lastRoundReason: string;
   roundHistory: RoundRecord[];
@@ -215,6 +246,11 @@ export interface GoldMountainSnapshot {
     roundsToWin: number;
     maxRounds: number;
     maxHp: number;
+    carSpeed: number;
+    turtleSpeed: number;
+    contactDist: number;
+    exitRadius: number;
+    pickupRadius: number;
   };
 }
 
@@ -227,57 +263,46 @@ interface PlayerChip {
   info: Phaser.GameObjects.Text;
 }
 
+interface Recoil {
+  dx: number;
+  dy: number;
+  ms: number;
+  total: number;
+}
+
 interface PlayerRuntime {
   side: Side;
   hero: PlayerId;
   tag: 'P1' | 'P2';
-  car: CarState;
+  walker: WalkerState;
   hp: number;
   out: boolean;
   escaped: boolean;
   iframesMs: number;
-  jumpQueued: boolean;
   inContact: boolean;
   escapedAtX: number | null;
+  surfaceFacing: Facing;
+  recoil: Recoil | null;
   // visuals
-  ribbon: Phaser.GameObjects.Container;
-  sprite: Phaser.GameObjects.Image;
-  driver: Phaser.GameObjects.Image;
-  surfaceRibbon: Phaser.GameObjects.Container;
-  surfaceSprite: Phaser.GameObjects.Image;
-  surfaceDriver: Phaser.GameObjects.Image;
+  img: Phaser.GameObjects.Image;
+  surfaceImg: Phaser.GameObjects.Image;
   nameText: Phaser.GameObjects.Text;
   outChip: Phaser.GameObjects.Text;
   tele: Phaser.GameObjects.Graphics;
-  tilt: number;
   smokeMs: number;
   popMs: number;
 }
 
 interface TurtleRuntime {
   idx: number;
-  spec: TurtleStart;
-  node: string;
-  x: number;
-  y: number;
-  facing: Facing;
-  path: string[];
-  segmentTarget: string | null;
-  segKind: 'drive' | 'hop' | null;
-  segT: number;
-  segDur: number;
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
+  spec: (typeof TURTLE_STARTS)[number];
+  walker: WalkerState;
   waitMs: number;
   contact: Record<Side, number>;
   targetSide: Side | null;
   targetHero: PlayerId | null;
-  replanMs: number;
   chasing: boolean;
-  /** Final direct approach along the room floor toward the target hero (null when not on the target node's floor). */
-  pursuit: { x: number; y: number } | null;
+  recoil: Recoil | null;
   // visuals
   kart: Phaser.GameObjects.Image;
   bubble: Phaser.GameObjects.Text;
@@ -317,10 +342,10 @@ export class GoldMountainScene extends Phaser.Scene {
   private readonly hooks: GoldMountainHooks;
   private readonly sfx: Sfx;
   private readonly roster: { leftHero: PlayerId; rightHero: PlayerId };
-  private readonly graph: Map<string, WaypointStep[]>;
 
   // input
-  private held = new Set<string>();
+  private heldOrder: string[] = [];
+  private readonly taps: Record<Side, TapBuffer> = { left: createTapBuffer(), right: createTapBuffer() };
   private inputAttached = false;
 
   // world
@@ -374,14 +399,9 @@ export class GoldMountainScene extends Phaser.Scene {
     this.roster = { leftHero: cfg.leftHero, rightHero: cfg.rightHero };
     this.timeLimitMs = TIME_LIMITS_MS[cfg.difficulty];
     this.timeLeftMs = this.timeLimitMs;
-    this.graph = buildWaypointGraph();
   }
 
   // ---------------------------------------------------------------- setup
-
-  preload(): void {
-    for (const hero of PLAYER_IDS) this.load.image(CAR_TEX[hero], CAR_SRC[hero]);
-  }
 
   create(): void {
     buildTextures(this);
@@ -394,7 +414,7 @@ export class GoldMountainScene extends Phaser.Scene {
     }
     this.add.image(0, 0, TEX.fg).setOrigin(0, 0).setDepth(D_FG);
     this.add
-      .text(210, 85, 'GOLD MOUNTAIN', { fontFamily: FONT, fontSize: '15px', color: '#3a2008' })
+      .text(880, 90, 'GOLD MOUNTAIN', { fontFamily: FONT, fontSize: '13px', color: '#ffe9a8', stroke: '#2a1406', strokeThickness: 4 })
       .setOrigin(0.5)
       .setDepth(D_FG + 1)
       .setResolution(2);
@@ -421,19 +441,19 @@ export class GoldMountainScene extends Phaser.Scene {
   private buildExits(): void {
     EXITS.forEach((spec, i) => {
       const glow = this.add
-        .image(spec.x, spec.y - 34, TEX.pipeGlow)
+        .image(spec.x, spec.y, TEX.pipeGlow)
         .setDepth(D_GLOW)
         .setAlpha(0.55)
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setScale(0.95);
-      const pipe = this.add.image(spec.x, spec.y + 1, TEX.pipe).setOrigin(0.5, 1).setDepth(D_PIPE);
+        .setScale(0.82);
+      const pipe = this.add.image(spec.x, spec.y, TEX.pipe).setOrigin(0.5, 0.5).setDepth(D_PIPE);
       const label = this.add
-        .text(spec.x, spec.y - 95, spec.label, {
+        .text(spec.x, 143, spec.label, {
           fontFamily: FONT,
-          fontSize: '9px',
+          fontSize: '8px',
           color: '#1d2a10',
           backgroundColor: '#ffe066',
-          padding: { x: 5, y: 4 },
+          padding: { x: 4, y: 2 },
         })
         .setOrigin(0.5, 0.5)
         .setDepth(D_PIPE + 1);
@@ -444,35 +464,27 @@ export class GoldMountainScene extends Phaser.Scene {
 
   private buildPickups(): void {
     PICKUPS.forEach((spec, i) => {
-      const img = this.add.image(spec.x, spec.y, TEX.shiitake).setDepth(D_PICKUP);
+      const img = this.add.image(spec.x, spec.y, TEX.shiitake).setDepth(D_PICKUP).setScale(PICKUP_SCALE);
       this.pickups.push({ spec, img, collected: false, collectedBy: null, phase: i * 0.7 });
     });
-  }
-
-  private buildCarRibbon(hero: PlayerId, depth: number, scale: number): { ribbon: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; driver: Phaser.GameObjects.Image } {
-    const ribbon = this.add.container(0, 0).setDepth(depth);
-    const sprite = this.add.image(0, 0, CAR_TEX[hero]).setOrigin(0.5, 0.5);
-    sprite.setDisplaySize(carDisplayWidth(hero) * scale, CAR_DRAW_H * scale);
-    const driver = this.add.image(0, 0, TEX.driver(hero)).setOrigin(0.5, 0.95);
-    driver.setDisplaySize(DRIVER_SIZE * scale, DRIVER_SIZE * scale);
-    ribbon.add([sprite, driver]);
-    return { ribbon, sprite, driver };
   }
 
   private buildPlayers(): void {
     const make = (side: Side): PlayerRuntime => {
       const hero = sideHero(this.roster, side);
       const start = STARTS[side];
-      const car = makeCarState(start.x, start.y, start.facing);
-      car.grounded = true;
-      const { ribbon, sprite, driver } = this.buildCarRibbon(hero, D_CAR, 1);
-      const surface = this.buildCarRibbon(hero, D_SURFACE, SURFACE_SCALE);
-      surface.ribbon.setVisible(false);
+      const walker = createWalker(start.col, start.row, start.dir);
+      const img = this.add.image(start.x, start.y, TEX.car(hero, 'side')).setDepth(D_CAR).setOrigin(0.5, 0.5);
+      const surfaceImg = this.add
+        .image(640, SURFACE_Y - CAR_SIDE_H / 2, TEX.car(hero, 'side'))
+        .setDepth(D_SURFACE)
+        .setOrigin(0.5, 0.5)
+        .setVisible(false);
       const tag = side === 'left' ? 'P1' : 'P2';
       const nameText = this.add
-        .text(start.x, start.y - 108, `${tag} ${PLAYERS[hero].name.toUpperCase()}`, {
+        .text(start.x, start.y - 50, `${tag} ${PLAYERS[hero].name.toUpperCase()}`, {
           fontFamily: FONT,
-          fontSize: '10px',
+          fontSize: '9px',
           color: HERO_TEXT_COLOR[hero],
           backgroundColor: 'rgba(16,11,20,0.82)',
           padding: { x: 5, y: 4 },
@@ -480,9 +492,9 @@ export class GoldMountainScene extends Phaser.Scene {
         .setOrigin(0.5, 1)
         .setDepth(D_NAME);
       const outChip = this.add
-        .text(start.x, start.y - 132, 'OUT OF THE RACE!', {
+        .text(start.x, start.y - 72, 'OUT OF THE RACE!', {
           fontFamily: FONT,
-          fontSize: '9px',
+          fontSize: '8px',
           color: '#ffffff',
           backgroundColor: '#b3261e',
           padding: { x: 5, y: 4 },
@@ -495,24 +507,20 @@ export class GoldMountainScene extends Phaser.Scene {
         side,
         hero,
         tag,
-        car,
+        walker,
         hp: MAX_HP,
         out: false,
         escaped: false,
         iframesMs: 0,
-        jumpQueued: false,
         inContact: false,
         escapedAtX: null,
-        ribbon,
-        sprite,
-        driver,
-        surfaceRibbon: surface.ribbon,
-        surfaceSprite: surface.sprite,
-        surfaceDriver: surface.driver,
+        surfaceFacing: 1,
+        recoil: null,
+        img,
+        surfaceImg,
         nameText,
         outChip,
         tele,
-        tilt: 0,
         smokeMs: 0,
         popMs: 0,
       };
@@ -522,44 +530,30 @@ export class GoldMountainScene extends Phaser.Scene {
 
   private buildTurtles(): void {
     TURTLE_STARTS.forEach((spec, i) => {
-      const kart = this.add.image(spec.x, spec.y, TEX.turtle(i)).setDepth(D_TURTLE).setOrigin(0.5, 0.55);
-      kart.setDisplaySize(TURTLE_TEX_W * 0.92, TURTLE_TEX_H * 0.92);
+      const kart = this.add.image(spec.x, spec.y, TEX.turtle(i, 'front')).setDepth(D_TURTLE).setOrigin(0.5, 0.5);
       const bubble = this.add
-        .text(spec.x, spec.y - 66, '!', {
+        .text(spec.x, spec.y - 30, '!', {
           fontFamily: FONT,
-          fontSize: '13px',
+          fontSize: '10px',
           color: '#2a0a0a',
           backgroundColor: '#ff5a4a',
-          padding: { x: 6, y: 5 },
+          padding: { x: 5, y: 4 },
         })
         .setOrigin(0.5, 1)
         .setDepth(D_TELEGRAPH)
         .setVisible(false);
       const bars = this.add.graphics().setDepth(D_TELEGRAPH);
-      const stars = [0, 1, 2].map(() => this.add.image(spec.x, spec.y - 52, TEX.star).setDepth(D_TELEGRAPH).setVisible(false).setScale(0.85));
+      const stars = [0, 1, 2].map(() => this.add.image(spec.x, spec.y - 30, TEX.star).setDepth(D_TELEGRAPH).setVisible(false).setScale(0.85));
       this.turtles.push({
         idx: i,
         spec,
-        node: spec.node,
-        x: spec.x,
-        y: spec.y,
-        facing: -1,
-        path: [],
-        segmentTarget: null,
-        segKind: null,
-        segT: 0,
-        segDur: 1,
-        fromX: spec.x,
-        fromY: spec.y,
-        toX: spec.x,
-        toY: spec.y,
+        walker: createWalker(spec.col, spec.row, 'down'),
         waitMs: 0,
         contact: { left: 0, right: 0 },
         targetSide: null,
         targetHero: null,
-        replanMs: 0,
         chasing: false,
-        pursuit: null,
+        recoil: null,
         kart,
         bubble,
         bars,
@@ -628,9 +622,9 @@ export class GoldMountainScene extends Phaser.Scene {
       .setDepth(D_CHIP);
 
     // intro banner
-    this.introBanner = this.add.container(VIEW_W / 2, 300).setDepth(D_BANNER);
+    this.introBanner = this.add.container(VIEW_W / 2, 330).setDepth(D_BANNER);
     const panel = this.add.graphics();
-    panel.fillStyle(0x140d18, 0.88);
+    panel.fillStyle(0x140d18, 0.9);
     panel.fillRect(-380, -100, 760, 206);
     panel.fillStyle(0xffd23f, 1);
     panel.fillRect(-380, -100, 760, 5);
@@ -638,13 +632,12 @@ export class GoldMountainScene extends Phaser.Scene {
     panel.fillRect(-380, -100, 5, 206);
     panel.fillRect(375, -100, 5, 206);
     const title = this.add
-      .text(0, -50, 'GOLD MOUNTAIN', { fontFamily: FONT, fontSize: '42px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 8 })
+      .text(0, -48, 'GOLD MOUNTAIN', { fontFamily: FONT, fontSize: '40px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 8 })
       .setOrigin(0.5)
       .setResolution(2);
     this.introSub = this.add
-      .text(0, 6, '', { fontFamily: FONT, fontSize: '16px', color: '#ffffff', stroke: '#1b140d', strokeThickness: 4 })
+      .text(0, 6, '', { fontFamily: FONT, fontSize: '15px', color: '#ffffff', stroke: '#1b140d', strokeThickness: 4 })
       .setOrigin(0.5);
-    // Two bright, plain-ASCII key lines (thin arrow glyphs vanish at this size in the pixel font).
     this.introHintP1 = this.add
       .text(0, 42, INTRO_HINTS.left, { fontFamily: FONT, fontSize: '13px', color: '#ffe2a0', stroke: '#140d18', strokeThickness: 3 })
       .setOrigin(0.5, 0.5);
@@ -659,43 +652,43 @@ export class GoldMountainScene extends Phaser.Scene {
     this.overlayDim = this.add.image(0, 0, TEX.px).setOrigin(0, 0).setDisplaySize(VIEW_W, VIEW_H).setTint(0x05030a).setAlpha(0.5);
     const overlayPanel = this.add.graphics();
     overlayPanel.fillStyle(0x140d18, 0.93);
-    overlayPanel.fillRect(190, 250, 900, 250);
+    overlayPanel.fillRect(170, 244, 940, 262);
     overlayPanel.fillStyle(0xffd23f, 1);
-    overlayPanel.fillRect(190, 250, 900, 5);
-    overlayPanel.fillRect(190, 495, 900, 5);
-    overlayPanel.fillRect(190, 250, 5, 250);
-    overlayPanel.fillRect(1085, 250, 5, 250);
+    overlayPanel.fillRect(170, 244, 940, 5);
+    overlayPanel.fillRect(170, 501, 940, 5);
+    overlayPanel.fillRect(170, 244, 5, 262);
+    overlayPanel.fillRect(1105, 244, 5, 262);
     this.overlayTitle = this.add
-      .text(640, 288, '', { fontFamily: FONT, fontSize: '20px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 6 })
+      .text(640, 284, '', { fontFamily: FONT, fontSize: '19px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 6, align: 'center', wordWrap: { width: 880 }, lineSpacing: 6 })
       .setOrigin(0.5)
       .setResolution(2);
     this.overlayReason = this.add
-      .text(640, 338, '', { fontFamily: FONT, fontSize: '12px', color: '#ffffff', align: 'center', wordWrap: { width: 800 }, lineSpacing: 8 })
+      .text(640, 342, '', { fontFamily: FONT, fontSize: '12px', color: '#ffffff', align: 'center', wordWrap: { width: 840 }, lineSpacing: 8 })
       .setOrigin(0.5);
     this.overlayTally = this.add
-      .text(640, 400, '', { fontFamily: FONT, fontSize: '16px', color: '#ffd23f' })
+      .text(640, 404, '', { fontFamily: FONT, fontSize: '16px', color: '#ffd23f' })
       .setOrigin(0.5)
       .setResolution(2);
-    this.overlayTotals = this.add.text(640, 438, '', { fontFamily: FONT, fontSize: '11px', color: '#d8f0ff' }).setOrigin(0.5);
-    this.overlayFooter = this.add.text(640, 472, '', { fontFamily: FONT, fontSize: '9px', color: '#b9a8c9' }).setOrigin(0.5);
+    this.overlayTotals = this.add.text(640, 442, '', { fontFamily: FONT, fontSize: '11px', color: '#d8f0ff' }).setOrigin(0.5);
+    this.overlayFooter = this.add.text(640, 478, '', { fontFamily: FONT, fontSize: '9px', color: '#b9a8c9' }).setOrigin(0.5);
     this.roundOverlay.add([this.overlayDim, overlayPanel, this.overlayTitle, this.overlayReason, this.overlayTally, this.overlayTotals, this.overlayFooter]);
 
     // match-end banner
-    this.matchBanner = this.add.container(VIEW_W / 2, 340).setDepth(D_BANNER + 4).setVisible(false);
+    this.matchBanner = this.add.container(VIEW_W / 2, 350).setDepth(D_BANNER + 4).setVisible(false);
     const mPanel = this.add.graphics();
     mPanel.fillStyle(0x140d18, 0.94);
-    mPanel.fillRect(-430, -110, 860, 220);
+    mPanel.fillRect(-440, -112, 880, 224);
     mPanel.fillStyle(0xffd23f, 1);
-    mPanel.fillRect(-430, -110, 860, 6);
-    mPanel.fillRect(-430, 104, 860, 6);
-    mPanel.fillRect(-430, -110, 6, 220);
-    mPanel.fillRect(424, -110, 6, 220);
+    mPanel.fillRect(-440, -112, 880, 6);
+    mPanel.fillRect(-440, 106, 880, 6);
+    mPanel.fillRect(-440, -112, 6, 224);
+    mPanel.fillRect(434, -112, 6, 224);
     this.matchTitle = this.add
-      .text(0, -42, '', { fontFamily: FONT, fontSize: '30px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 8 })
+      .text(0, -44, '', { fontFamily: FONT, fontSize: '28px', color: '#ffd23f', stroke: '#3a1e06', strokeThickness: 8 })
       .setOrigin(0.5)
       .setResolution(2);
     this.matchSub = this.add
-      .text(0, 36, '', { fontFamily: FONT, fontSize: '12px', color: '#ffffff', align: 'center', wordWrap: { width: 780 }, lineSpacing: 8 })
+      .text(0, 34, '', { fontFamily: FONT, fontSize: '12px', color: '#ffffff', align: 'center', wordWrap: { width: 800 }, lineSpacing: 8 })
       .setOrigin(0.5);
     this.matchBanner.add([mPanel, this.matchTitle, this.matchSub]);
   }
@@ -705,7 +698,7 @@ export class GoldMountainScene extends Phaser.Scene {
   /**
    * Capture-phase window listeners on physical `event.code`: the engine's document-level scroll guard runs
    * later in the bubble phase and would make Phaser's own keyboard plugin ignore Arrow keys.
-   * Six gameplay codes only; P and Escape are never mapped or prevented here (engine pause).
+   * Eight gameplay codes only; P and Escape are never mapped or prevented here (engine pause).
    */
   private buildInput(): void {
     if (this.inputAttached) return;
@@ -728,10 +721,14 @@ export class GoldMountainScene extends Phaser.Scene {
   }
 
   private clearInput(): void {
-    this.held.clear();
+    this.heldOrder = [];
+    for (const side of SIDES) clearTapBuffer(this.taps[side]);
     if (this.players) {
-      this.players.left.jumpQueued = false;
-      this.players.right.jumpQueued = false;
+      for (const side of SIDES) {
+        const w = this.players[side].walker;
+        w.want = null;
+        w.wantTtlMs = 0;
+      }
     }
   }
 
@@ -745,18 +742,18 @@ export class GoldMountainScene extends Phaser.Scene {
     if (!GAMEPLAY_KEY_CODES.includes(code)) return;
     if (!this.scene.isActive()) return;
     event.preventDefault();
-    this.held.add(code);
-    if (!event.repeat) {
-      for (const side of SIDES) {
-        const p = this.players[side];
-        const jk = SIDE_KEY_CODES[side].jump;
-        if (code === jk && this.phase === 'race' && !p.out && !p.escaped) p.jumpQueued = true;
-      }
-    }
+    if (event.repeat) return;
+    const idx = this.heldOrder.indexOf(code);
+    if (idx >= 0) return; // already held: not a fresh press, no new tap
+    this.heldOrder.unshift(code);
+    const mapped = keyToSideDir(code);
+    if (mapped) bufferTap(this.taps[mapped.side], mapped.dir);
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    this.held.delete(event.code);
+    const idx = this.heldOrder.indexOf(event.code);
+    if (idx >= 0) this.heldOrder.splice(idx, 1);
+    // keyup deliberately leaves the pending tap buffer alive; it expires or executes on its own.
   };
 
   private readonly onWindowBlur = (): void => {
@@ -798,56 +795,53 @@ export class GoldMountainScene extends Phaser.Scene {
     this.roundPoints = { left: 0, right: 0 };
     this.lastOutcome = null;
     this.timeLeftMs = this.timeLimitMs;
+    this.lastTickSec = -1;
     for (const side of SIDES) {
       const p = this.players[side];
       const start = STARTS[side];
-      p.car = makeCarState(start.x, start.y, start.facing);
-      p.car.grounded = true;
+      p.walker = createWalker(start.col, start.row, start.dir);
       p.hp = MAX_HP;
       p.out = false;
       p.escaped = false;
       p.iframesMs = 0;
-      p.jumpQueued = false;
       p.inContact = false;
       p.escapedAtX = null;
-      p.tilt = 0;
+      p.surfaceFacing = 1;
+      p.recoil = null;
       p.smokeMs = 0;
       p.popMs = 0;
-      p.sprite.clearTint();
-      p.driver.clearTint();
-      p.sprite.setAlpha(1);
-      p.driver.setAlpha(1);
-      p.driver.setRotation(0);
+      p.img.setVisible(true);
+      p.img.clearTint();
+      p.img.setAlpha(1);
+      p.img.setRotation(0);
+      p.img.setTexture(TEX.car(p.hero, 'side'));
+      p.img.setFlipX(start.dir === 'left');
+      p.img.setPosition(start.x, start.y);
+      p.surfaceImg.setVisible(false);
+      p.nameText.setVisible(true).setPosition(start.x, start.y - 50).setAlpha(1);
       p.outChip.setVisible(false);
-      p.surfaceRibbon.setVisible(false);
       p.tele.clear();
     }
     for (const pk of this.pickups) {
       pk.collected = false;
       pk.collectedBy = null;
-      pk.img.setVisible(true).setScale(1).setAlpha(1);
+      pk.img.setVisible(true).setScale(PICKUP_SCALE).setAlpha(1).setRotation(0).setPosition(pk.spec.x, pk.spec.y);
     }
     for (const t of this.turtles) {
-      t.node = t.spec.node;
-      t.x = t.spec.x;
-      t.y = t.spec.y;
-      t.facing = -1;
-      t.path = [];
-      t.segmentTarget = null;
-      t.segKind = null;
-      t.segT = 0;
+      t.walker = createWalker(t.spec.col, t.spec.row, 'down');
       t.waitMs = 0;
       t.contact = { left: 0, right: 0 };
       t.targetSide = null;
       t.targetHero = null;
-      t.replanMs = 0;
       t.chasing = false;
-      t.pursuit = null;
+      t.recoil = null;
+      t.kart.setTexture(TEX.turtle(t.idx, 'front'));
+      t.kart.setFlipX(false);
       t.kart.clearTint();
-      t.kart.setPosition(t.x, t.y);
+      t.kart.setPosition(t.spec.x, t.spec.y);
       t.kart.setRotation(0);
-      t.bars.clear();
       t.bubble.setVisible(false);
+      t.bars.clear();
       t.stars.forEach((s) => s.setVisible(false));
     }
     this.clearInput();
@@ -900,12 +894,14 @@ export class GoldMountainScene extends Phaser.Scene {
     this.matchSub.setText(reason);
   }
 
-  private startSurfaceCelebration(side: Side, surfaceX: number | null): void {
+  private startSurfaceCelebration(side: Side, surfaceX: number): void {
     const p = this.players[side];
-    p.escapedAtX = Phaser.Math.Clamp(surfaceX ?? 640, 120, VIEW_W - 120);
+    p.escapedAtX = Phaser.Math.Clamp(surfaceX, 84, VIEW_W - 84);
     p.popMs = 0;
-    p.surfaceRibbon.setVisible(true);
-    this.burstConfetti(p.escapedAtX, SURFACE_Y - 70, 42);
+    p.surfaceImg.setTexture(TEX.car(p.hero, 'side')).setVisible(true).setAlpha(1).clearTint();
+    p.surfaceImg.setFlipX(p.surfaceFacing < 0);
+    p.surfaceImg.setPosition(p.escapedAtX, SURFACE_Y - (CAR_SIDE_H * SURFACE_SCALE) / 2);
+    this.burstConfetti(p.escapedAtX, SURFACE_Y - 80, 42);
   }
 
   private finishRound(outcome: RoundOutcome, exit: ExitSpec | null): void {
@@ -929,7 +925,7 @@ export class GoldMountainScene extends Phaser.Scene {
     this.matchWinnerHero =
       this.matchWinnerSide === null ? null : this.matchWinnerSide === 'draw' ? 'draw' : sideHero(this.roster, this.matchWinnerSide);
     if (outcome.escaped) {
-      this.startSurfaceCelebration(outcome.escaped, exit ? exit.surfaceX : null);
+      this.startSurfaceCelebration(outcome.escaped, exit ? exit.x : this.players[outcome.escaped].walker.x);
       this.sfx.warp();
     } else if (outcome.kind === 'time') {
       this.sfx.timeUp();
@@ -946,11 +942,13 @@ export class GoldMountainScene extends Phaser.Scene {
     const p = this.players[side];
     if (p.out || p.escaped || this.phase !== 'race') return false;
     p.escaped = true;
-    p.car.vx = 0;
-    p.car.vy = 0;
-    const outcome = resolveRound({
+    p.walker.dir = null;
+    p.walker.want = null;
+    p.recoil = null;
+    p.surfaceFacing = exit.col >= COLS / 2 ? -1 : 1;
+    const outcome = resolveRaceEnd({
       escaped: side,
-      timeUp: false,
+      timeLeftMs: this.timeLeftMs,
       leftOut: this.players.left.out,
       rightOut: this.players.right.out,
       leftPoints: this.roundPoints.left,
@@ -967,21 +965,23 @@ export class GoldMountainScene extends Phaser.Scene {
   private damagePlayer(side: Side, amount: number, source: 'turtle' | 'debug'): boolean {
     const p = this.players[side];
     if (p.out || p.escaped || this.ended) return false;
-    p.hp = Math.max(0, p.hp - Math.max(0, Math.floor(amount)));
+    const dmg = Math.max(0, Math.floor(amount));
+    if (dmg <= 0) return false;
+    p.hp = Math.max(0, p.hp - dmg);
     if (p.hp === 0) {
       p.out = true;
       p.iframesMs = 0;
-      p.car.vx = 0;
-      p.car.vy = 0;
+      p.walker.dir = null;
+      p.walker.want = null;
+      p.recoil = null;
       p.outChip.setVisible(true);
       this.sfx.out();
-      this.burstSmoke(p.car.x, p.car.y - 20, 10);
-      // out cars can no longer be contact targets
+      this.burstSmoke(p.walker.x, p.walker.y - 18, 10);
       for (const t of this.turtles) t.contact[side] = 0;
     } else if (source === 'turtle') {
       p.iframesMs = PLAYER_IFRAMES_MS;
     }
-    this.spawnFloat(p.car.x, p.car.y - 70, `-${Math.max(1, Math.floor(amount))} ♥`, '#ff6b6b');
+    this.spawnFloat(p.walker.x, p.walker.y - 34, `-${dmg} ♥`, '#ff6b6b');
     this.pushHud();
     return true;
   }
@@ -995,7 +995,6 @@ export class GoldMountainScene extends Phaser.Scene {
       return;
     }
     if (this.round >= MAX_ROUNDS) {
-      // defensive: never play a 4th round
       this.matchWinnerSide = decideMatchWinner(this.match);
       this.matchWinnerHero = this.matchWinnerSide === 'draw' ? 'draw' : sideHero(this.roster, this.matchWinnerSide);
       this.enterPhase('matchEnd', MATCH_END_MS);
@@ -1010,7 +1009,12 @@ export class GoldMountainScene extends Phaser.Scene {
     if (this.ended) return;
     this.ended = true;
     const winner: Winner = this.matchWinnerHero ?? 'draw';
-    const reason = matchFinishReason(this.match, PLAYERS[this.roster.leftHero].name, PLAYERS[this.roster.rightHero].name, this.matchWinnerSide ?? 'draw');
+    const reason = matchFinishReason(
+      this.match,
+      PLAYERS[this.roster.leftHero].name,
+      PLAYERS[this.roster.rightHero].name,
+      this.matchWinnerSide ?? 'draw',
+    );
     const score = heroMap(0);
     const hp = heroMap(0);
     const maxHp = heroMap(0);
@@ -1023,11 +1027,6 @@ export class GoldMountainScene extends Phaser.Scene {
     this.hooks.finish(makeResult(score, hp, maxHp, this.roster, reason, winner));
   }
 
-  /**
-   * Resolves the current race round from the real facts: escape first, then timeout only when the race
-   * clock has actually run out (`timeLeftMs <= 0`), otherwise both cars out. A timeout zeroes the clock
-   * (`kind: 'time'`); a both-out round keeps the remaining clock and reports `kind: 'bothOut'`.
-   */
   private resolveRoundNow(): boolean {
     const p = this.players;
     const outcome = resolveRaceEnd({
@@ -1092,28 +1091,27 @@ export class GoldMountainScene extends Phaser.Scene {
       if (tickSec > 0 && tickSec <= 10) this.sfx.tick(tickSec <= 5);
     }
 
-    // 2) player physics (input edges consumed here; out/escaped cars stay put)
+    // 2) lane-locked driving (held direction buffered, walls stop at the cell centre)
     for (const side of SIDES) {
       const p = this.players[side];
       if (p.iframesMs > 0) p.iframesMs = Math.max(0, p.iframesMs - dt);
-      if (p.out || p.escaped) {
-        p.jumpQueued = false;
-        continue;
+      if (p.recoil) {
+        p.recoil.ms = Math.max(0, p.recoil.ms - dt);
+        if (p.recoil.ms === 0) p.recoil = null;
       }
-      const input = { move: sideAxis(this.held, side), jump: p.jumpQueued };
-      p.jumpQueued = false;
-      const info = stepCar(p.car, dt, input, SOLIDS);
-      if (info.jumped) this.sfx.hop();
-      if (info.landed && p.car.vy === 0 && Math.abs(p.car.vx) > 40) this.burstDust(p.car.x, p.car.y + CAR.halfH);
+      if (p.out || p.escaped) continue;
+      const heldDir = pickDirFromHeld(this.heldOrder, side);
+      const info = stepBufferedWalker(p.walker, this.taps[side], heldDir, CAR_SPEED, dt);
+      if (info.turned || info.reversed) this.sfx.turn();
     }
 
-    // 3) pickups (left first when both overlap the same shiitake)
+    // 3) pickups (left/P1 priority when both overlap the same shiitake)
     for (const pk of this.pickups) {
       if (pk.collected) continue;
       for (const side of SIDES) {
         const p = this.players[side];
         if (p.out || p.escaped) continue;
-        if (!carTouchesPickup(p.car, pk.spec)) continue;
+        if (distBetween(p.walker.x, p.walker.y, pk.spec.x, pk.spec.y) > PICKUP_RADIUS) continue;
         this.collectPickup(pk, side);
         break;
       }
@@ -1122,12 +1120,12 @@ export class GoldMountainScene extends Phaser.Scene {
     // 4) turtles: chase, move, contact windups
     this.updateTurtles(dt);
 
-    // 5) end-of-round checks: exits first (P1 priority), then timeout, then both cars out
+    // 5) exits first (P1 priority), then timeout, then both cars out
     for (const side of SIDES) {
       const p = this.players[side];
       if (p.out || p.escaped) continue;
       for (const ex of this.exits) {
-        if (exitTouched(p.car, ex.spec)) {
+        if (distBetween(p.walker.x, p.walker.y, ex.spec.x, ex.spec.y) <= EXIT_RADIUS) {
           if (this.escapeWith(side, ex.spec)) return;
         }
       }
@@ -1147,17 +1145,19 @@ export class GoldMountainScene extends Phaser.Scene {
     pk.collected = true;
     pk.collectedBy = hero;
     pk.img.setVisible(false);
-    const value = pk.spec.value;
-    const live: ScorePair = { round: this.roundPoints[side], total: this.match.totalPoints[side] + this.roundPoints[side] };
-    const gained = Math.min(9999, Math.max(0, value));
-    this.roundPoints[side] = live.round + gained;
-    this.spawnFloat(pk.spec.x, pk.spec.y - 16, `+${gained}`, HERO_TEXT_COLOR[hero]);
+    const live: ScorePair = {
+      round: this.roundPoints[side],
+      total: this.match.totalPoints[side] + this.roundPoints[side],
+    };
+    const gained = collectPickupScore(live, pk.spec.value).gained;
+    this.roundPoints[side] += gained;
+    this.spawnFloat(pk.spec.x, pk.spec.y - 14, `+${gained}`, HERO_TEXT_COLOR[hero]);
     this.burstSparkle(pk.spec.x, pk.spec.y, HERO_NUM[hero], 7);
     this.sfx.pickup();
     this.pushHud();
   }
 
-  // ---------------------------------------------------------------- turtles (kinematic waypoint chase)
+  // ---------------------------------------------------------------- turtles (BFS grid chase)
 
   private activeHeroes(): { side: Side; hero: PlayerId; p: PlayerRuntime }[] {
     const list: { side: Side; hero: PlayerId; p: PlayerRuntime }[] = [];
@@ -1168,150 +1168,84 @@ export class GoldMountainScene extends Phaser.Scene {
     return list;
   }
 
-  private replanTurtle(t: TurtleRuntime): void {
-    const heroes = this.activeHeroes();
-    t.pursuit = null;
-    if (heroes.length === 0) {
-      t.targetSide = null;
-      t.targetHero = null;
-      t.chasing = false;
-      if (t.segmentTarget) t.path = [];
-      else t.path = [];
-      return;
-    }
-    const fromNode = t.segmentTarget ?? t.node;
-    let bestSide: Side | null = null;
-    let bestHero: PlayerId | null = null;
-    let bestPath: string[] | null = null;
-    for (const h of heroes) {
-      const targetNode = nearestWaypointId(h.p.car.x, h.p.car.y);
-      const found = shortestWaypointPath(this.graph, fromNode, targetNode);
-      if (!found) continue;
-      if (!bestPath || found.length < bestPath.length) {
-        bestPath = found;
-        bestSide = h.side;
-        bestHero = h.hero;
-      }
-    }
-    t.targetSide = bestSide;
-    t.targetHero = bestHero;
-    t.chasing = bestPath !== null;
-    if (bestPath && bestPath.length > 0) {
-      t.path = bestPath.slice(1);
-      // Final approach: once the turtle is at (or heading to) the hero's nearest waypoint on the same
-      // room floor, it drives straight at the hero's x clamped to that room (so it never walks off a hatch).
-      if (bestPath.length === 1 && bestSide) {
-        const wp = getWaypoint(bestPath[0]!);
-        const p = this.players[bestSide];
-        if (wp && Math.abs(p.car.y - wp.y) < 10) {
-          const bounds = roomBoundsAt(wp.x, wp.y);
-          if (bounds) t.pursuit = { x: Phaser.Math.Clamp(p.car.x, bounds.x0, bounds.x1), y: wp.y };
-        }
-      }
-    } else {
-      t.path = [];
-    }
-  }
-
-  private startTurtleSegment(t: TurtleRuntime, nextId: string): void {
-    const from = getWaypoint(t.node) ?? { id: t.node, x: t.x, y: t.y };
-    const to = getWaypoint(nextId);
-    if (!to) {
-      t.segmentTarget = null;
-      t.path = [];
-      return;
-    }
-    const edge = (this.graph.get(t.node) ?? []).find((s) => s.to === nextId);
-    const dist = Math.hypot(to.x - from.x, to.y - from.y);
-    const kind: 'drive' | 'hop' = edge ? edge.kind : Math.abs(to.y - from.y) > 1 ? 'hop' : 'drive';
-    t.segmentTarget = nextId;
-    t.segKind = kind;
-    t.segT = 0;
-    t.fromX = from.x;
-    t.fromY = from.y;
-    t.toX = to.x;
-    t.toY = to.y;
-    if (Math.abs(to.x - from.x) > 0.5) t.facing = to.x > from.x ? 1 : -1;
-    t.segDur = kind === 'drive' ? Math.max(1, (dist / TURTLE_SPEED) * 1000) : Phaser.Math.Clamp((dist / 225) * 1000, 430, 720);
-  }
-
   private updateTurtles(dt: number): void {
-    for (const t of this.turtles) {
-      if (t.waitMs > 0) {
-        const before = t.waitMs;
-        t.waitMs = Math.max(0, t.waitMs - dt);
-        t.contact.left = 0;
-        t.contact.right = 0;
-        t.targetSide = null;
-        t.targetHero = null;
-        t.chasing = false;
-        if (before > 0 && t.waitMs === 0) {
-          this.sfx.waitOver();
-          t.replanMs = 0;
-        }
+    for (const tr of this.turtles) {
+      if (tr.recoil) {
+        tr.recoil.ms = Math.max(0, tr.recoil.ms - dt);
+        if (tr.recoil.ms === 0) tr.recoil = null;
+      }
+      if (isTurtleWaiting(tr.waitMs)) {
+        const before = tr.waitMs;
+        tr.waitMs = advanceTurtleWait(tr.waitMs, dt);
+        tr.contact = { left: 0, right: 0 };
+        tr.targetSide = null;
+        tr.targetHero = null;
+        tr.chasing = false;
+        if (before > 0 && tr.waitMs === 0) this.sfx.waitOver();
         continue;
       }
 
-      // (re)plan the path to the nearest active hero every TURTLE_REPLAN_MS or when the path runs out
-      t.replanMs -= dt;
-      if (t.replanMs <= 0 || (!t.segmentTarget && t.path.length === 0)) {
-        this.replanTurtle(t);
-        t.replanMs = TURTLE_REPLAN_MS;
+      const heroes = this.activeHeroes();
+      if (heroes.length === 0) {
+        tr.targetSide = null;
+        tr.targetHero = null;
+        tr.chasing = false;
+        continue;
       }
-
-      // advance along the current segment (or drive straight at the hero in the final approach)
-      if (!t.segmentTarget && t.path.length > 0) this.startTurtleSegment(t, t.path[0]!);
-      if (t.segmentTarget) {
-        t.segT += dt;
-        const u = Math.min(1, t.segT / t.segDur);
-        if (t.segKind === 'hop') {
-          const bump = 16;
-          t.x = Phaser.Math.Linear(t.fromX, t.toX, u);
-          t.y = Phaser.Math.Linear(t.fromY, t.toY, u) - Math.sin(Math.PI * u) * bump;
-        } else {
-          t.x = Phaser.Math.Linear(t.fromX, t.toX, u);
-          t.y = t.toY;
+      const targets = heroes.map((h) => ({ col: h.p.walker.col, row: h.p.walker.row }));
+      const probe = firstStepTowards(tr.walker.col, tr.walker.row, targets);
+      if (probe) {
+        const h = heroes[probe.targetIndex];
+        if (h) {
+          tr.targetSide = h.side;
+          tr.targetHero = h.hero;
         }
-        if (u >= 1) {
-          t.node = t.segmentTarget;
-          t.x = t.toX;
-          t.y = t.toY;
-          t.segmentTarget = null;
-          t.segKind = null;
-          if (t.path[0] === t.node) t.path.shift();
-          if (t.path.length === 0) t.replanMs = 0;
-        }
-      } else if (t.pursuit) {
-        const before = t.x;
-        t.x = stepToward(t.x, t.pursuit.x, (TURTLE_SPEED * dt) / 1000);
-        t.y = t.pursuit.y;
-        if (Math.abs(t.x - before) > 0.001) t.facing = t.x > before ? 1 : -1;
-        t.chasing = true;
       }
+      tr.chasing = true;
+      const chooser = (_s: WalkerState, col: number, row: number): Dir | null => {
+        const step = firstStepTowards(col, row, targets);
+        if (!step) return null;
+        const h = step.targetIndex >= 0 ? heroes[step.targetIndex] : undefined;
+        if (h) {
+          tr.targetSide = h.side;
+          tr.targetHero = h.hero;
+        }
+        return step.dir;
+      };
+      stepWalker(tr.walker, TURTLE_SPEED, dt, chooser);
 
       // contact windups against each vulnerable hero
       for (const side of SIDES) {
         const p = this.players[side];
         const eligible = !p.out && !p.escaped && p.iframesMs <= 0;
-        const overlapping = eligible && rectsOverlap(carBox(t.x, t.y), carBox(p.car.x, p.car.y));
-        const prev = t.contact[side];
+        const overlapping = eligible && walkersInContact(tr.walker, p.walker);
+        const prev = tr.contact[side];
         const step = advanceContactWindup(prev, overlapping, dt, TURTLE_CONTACT_X_MS);
-        t.contact[side] = step.ms;
+        tr.contact[side] = step.ms;
         if (prev === 0 && step.ms > 0) this.sfx.alarm();
         if (step.triggered) {
-          const dir = Math.sign(p.car.x - t.x) || -p.car.facing;
-          const survived = this.damagePlayer(side, TURTLE_DAMAGE, 'turtle');
-          if (survived && !p.out) {
-            p.car.vx = dir * PLAYER_RECOIL_VX;
-            p.car.vy = PLAYER_RECOIL_VY;
-            p.car.grounded = false;
+          let nx = p.walker.x - tr.walker.x;
+          let ny = p.walker.y - tr.walker.y;
+          if (Math.hypot(nx, ny) < 0.01) {
+            const d = p.walker.viewDir;
+            nx = d === 'left' ? -1 : d === 'right' ? 1 : 0;
+            ny = d === 'up' ? -1 : d === 'down' ? 1 : 0;
+            if (nx === 0 && ny === 0) nx = 1;
           }
-          t.contact.left = 0;
-          t.contact.right = 0;
-          t.waitMs = TURTLE_WAIT_Y_MS;
-          t.targetSide = null;
-          t.targetHero = null;
-          t.chasing = false;
+          const len = Math.hypot(nx, ny) || 1;
+          nx /= len;
+          ny /= len;
+          this.damagePlayer(side, TURTLE_DAMAGE, 'turtle');
+          if (!p.out) p.recoil = { dx: nx * PLAYER_RECOIL_PX, dy: ny * PLAYER_RECOIL_PX, ms: RECOIL_DECAY_MS, total: RECOIL_DECAY_MS };
+          tr.recoil = { dx: -nx * TURTLE_RECOIL_PX, dy: -ny * TURTLE_RECOIL_PX, ms: RECOIL_DECAY_MS, total: RECOIL_DECAY_MS };
+          tr.contact.left = 0;
+          tr.contact.right = 0;
+          tr.waitMs = TURTLE_WAIT_Y_MS;
+          tr.targetSide = null;
+          tr.targetHero = null;
+          tr.chasing = false;
+          tr.walker.want = null;
+          tr.walker.wantTtlMs = 0;
           break;
         }
       }
@@ -1324,29 +1258,47 @@ export class GoldMountainScene extends Phaser.Scene {
     return !this.ended && (this.phase === 'intro' || this.phase === 'race' || this.phase === 'roundEnd');
   }
 
+  private buildMazeSnapshot(): MazeSnapshot {
+    const starts = {} as MazeSnapshot['starts'];
+    for (const side of SIDES) {
+      const s = STARTS[side];
+      starts[side] = { col: s.col, row: s.row, x: s.x, y: s.y, dir: s.dir };
+    }
+    return { cols: COLS, rows: ROWS, cellW: CELL_W, cellH: CELL_H, gridX: GRID_X, gridY: GRID_Y, starts };
+  }
+
   debugSnapshot(paused: boolean): GoldMountainSnapshot {
     const cum = this.cumulative();
     const playersSnap: PlayerSnapshot[] = SIDES.map((side) => {
       const p = this.players[side];
       const contactMs = this.turtles.reduce((m, t) => Math.max(m, t.contact[side]), 0);
+      const view = walkerView(p.walker);
+      const surfaceVisible = p.surfaceImg.visible && p.surfaceImg.alpha > 0.2;
       return {
         id: p.hero,
         side,
         tag: p.tag,
-        x: p.car.x,
-        y: p.car.y,
-        vx: p.car.vx,
-        vy: p.car.vy,
-        grounded: p.car.grounded,
+        col: p.walker.col,
+        row: p.walker.row,
+        x: p.walker.x,
+        y: p.walker.y,
+        dir: p.walker.dir,
+        viewDir: p.walker.viewDir,
+        view,
+        moving: walkerMoving(p.walker),
+        facing: walkerFacing(p.walker),
         alive: !p.out,
         out: p.out,
         escaped: p.escaped,
-        facing: p.car.facing,
         hp: p.hp,
+        score: this.match.totalPoints[side] + this.roundPoints[side],
         iframesMs: p.iframesMs,
         contactMs,
-        touchingExit: !p.out && !p.escaped && this.exits.some((e) => exitTouched(p.car, e.spec)),
-        driverVisible: p.driver.visible && p.driver.alpha > 0.2,
+        touchingExit:
+          !p.out &&
+          !p.escaped &&
+          this.exits.some((e) => distBetween(p.walker.x, p.walker.y, e.spec.x, e.spec.y) <= EXIT_RADIUS),
+        driverVisible: (p.escaped ? surfaceVisible : p.img.visible && p.img.alpha > 0.2),
       };
     });
     return {
@@ -1359,35 +1311,53 @@ export class GoldMountainScene extends Phaser.Scene {
       leftHero: this.roster.leftHero,
       rightHero: this.roster.rightHero,
       sides: { left: this.roster.leftHero, right: this.roster.rightHero },
+      roster: { leftHero: this.roster.leftHero, rightHero: this.roster.rightHero },
       heroControls: {
-        [this.roster.leftHero]: { move: 'Drive', jump: 'Hop', attack: '' },
-        [this.roster.rightHero]: { move: 'Drive', jump: 'Hop', attack: '' },
+        [this.roster.leftHero]: { move: 'Drive', jump: '', attack: '' },
+        [this.roster.rightHero]: { move: 'Drive', jump: '', attack: '' },
       },
       wins: this.heroPoints(this.match.roundWins),
       roundWins: { ...this.match.roundWins },
+      points: this.heroPoints(cum),
       totalPoints: this.heroPoints(cum),
       totals: cum,
       roundPoints: this.heroPoints(this.roundPoints),
       hp: this.heroPoints(this.currentHp()),
       maxHp: this.heroPoints({ left: MAX_HP, right: MAX_HP }),
       players: playersSnap,
-      turtles: this.turtles.map((t) => ({
-        id: t.spec.id,
-        name: t.spec.name,
-        x: t.x,
-        y: t.y,
-        node: t.node,
-        next: t.segmentTarget,
-        waitMs: t.waitMs,
-        chasing: t.chasing && t.waitMs <= 0,
-        targetId: t.targetHero,
-        contactWith: SIDES.filter((s) => t.contact[s] > 0),
-        contactMs: { ...t.contact },
-        path: [...t.path],
-        pursuing: t.pursuit !== null && t.waitMs <= 0,
-      })),
+      turtles: this.turtles.map((t) => {
+        const view = walkerView(t.walker);
+        const waiting = t.waitMs > 0;
+        return {
+          id: t.spec.id,
+          name: t.spec.name,
+          color: t.spec.color,
+          col: t.walker.col,
+          row: t.walker.row,
+          x: t.walker.x,
+          y: t.walker.y,
+          dir: t.walker.dir,
+          viewDir: t.walker.viewDir,
+          view,
+          moving: walkerMoving(t.walker),
+          facing: walkerFacing(t.walker),
+          state: waiting ? 'wait' : t.chasing ? 'chase' : 'idle',
+          waitMs: t.waitMs,
+          chasing: t.chasing && !waiting,
+          targetId: t.targetHero,
+          targetSide: t.targetSide,
+          contactWith: SIDES.filter((s) => t.contact[s] > 0),
+          contact: SIDES.filter((s) => t.contact[s] > 0),
+          contactMs: { ...t.contact },
+          nextCol: t.walker.nextCol,
+          nextRow: t.walker.nextRow,
+          progress: t.walker.progress,
+        };
+      }),
       pickups: this.pickups.map((pk) => ({
         id: pk.spec.id,
+        col: pk.spec.col,
+        row: pk.spec.row,
         x: pk.spec.x,
         y: pk.spec.y,
         value: pk.spec.value,
@@ -1397,12 +1367,12 @@ export class GoldMountainScene extends Phaser.Scene {
       exits: this.exits.map((e) => ({
         id: e.spec.id,
         label: e.spec.label,
+        col: e.spec.col,
+        row: e.spec.row,
         x: e.spec.x,
         y: e.spec.y,
-        level: e.spec.level,
-        room: e.spec.room,
-        rect: { ...e.spec.rect },
       })),
+      maze: this.buildMazeSnapshot(),
       matchWinner: this.matchWinnerHero,
       lastRoundReason: this.lastRoundReason,
       roundHistory: this.roundHistory.map((r) => ({ ...r })),
@@ -1413,10 +1383,15 @@ export class GoldMountainScene extends Phaser.Scene {
         contactXMs: TURTLE_CONTACT_X_MS,
         waitYMs: TURTLE_WAIT_Y_MS,
         iframesMs: PLAYER_IFRAMES_MS,
-        pickupPoints: PICKUPS[0]!.value,
+        pickupPoints: PICKUP_POINTS,
         roundsToWin: ROUNDS_TO_WIN,
         maxRounds: MAX_ROUNDS,
         maxHp: MAX_HP,
+        carSpeed: CAR_SPEED,
+        turtleSpeed: TURTLE_SPEED,
+        contactDist: CONTACT_DIST,
+        exitRadius: EXIT_RADIUS,
+        pickupRadius: PICKUP_RADIUS,
       },
     };
   }
@@ -1426,28 +1401,31 @@ export class GoldMountainScene extends Phaser.Scene {
     return side ? this.players[side] : null;
   }
 
-  /** Debug teleport guard: inside the play bounds and clear of rock (other cars/karts may overlap on purpose). */
-  private positionFree(x: number, y: number): boolean {
-    if (x < CAR_BOUNDS.minX || x > CAR_BOUNDS.maxX || y < CAR_BOUNDS.minY || y > CAR_BOUNDS.maxY) return false;
-    return !SOLIDS.some((s) => rectsOverlap(carBox(x, y), s));
+  private resetPlayerAtCell(p: PlayerRuntime, col: number, row: number): void {
+    const viewDir = p.walker.viewDir;
+    const w = createWalker(col, row, viewDir);
+    p.walker = w;
+    p.iframesMs = 0;
+    p.recoil = null;
+    clearTapBuffer(this.taps[p.side]);
+    for (const t of this.turtles) t.contact[p.side] = 0;
   }
 
+  /** Debug teleport by pixels: snaps to the nearest grid cell (lane centre). */
   debugPlacePlayer(hero: PlayerId, x: number, y: number): boolean {
     const p = this.sidePlayer(hero);
-    if (!p || !this.hasLiveRound() || this.phase === 'matchEnd') return false;
+    if (!p || !this.hasLiveRound() || p.out || p.escaped) return false;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const nx = Phaser.Math.Clamp(x, CAR_BOUNDS.minX, CAR_BOUNDS.maxX);
-    const ny = Phaser.Math.Clamp(y, CAR_BOUNDS.minY, CAR_BOUNDS.maxY);
-    if (!this.positionFree(nx, ny)) return false;
-    p.car.x = nx;
-    p.car.y = ny;
-    p.car.vx = 0;
-    p.car.vy = 0;
-    p.car.grounded = false;
-    p.car.coyoteMs = 0;
-    p.car.jumpBufferMs = 0;
-    p.iframesMs = 0;
-    for (const t of this.turtles) t.contact[p.side] = 0;
+    const cell = nearestCell(x, y);
+    this.resetPlayerAtCell(p, cell.col, cell.row);
+    return true;
+  }
+
+  debugSetPlayerCell(hero: PlayerId, col: number, row: number): boolean {
+    const p = this.sidePlayer(hero);
+    if (!p || !this.hasLiveRound() || p.out || p.escaped) return false;
+    if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
+    this.resetPlayerAtCell(p, col, row);
     return true;
   }
 
@@ -1460,7 +1438,7 @@ export class GoldMountainScene extends Phaser.Scene {
     } else {
       let best = Infinity;
       for (const e of EXITS) {
-        const d = Math.abs(e.x - p.car.x) + Math.abs(e.y - CAR.halfH - p.car.y);
+        const d = distBetween(e.x, e.y, p.walker.x, p.walker.y);
         if (d < best) {
           best = d;
           exit = e;
@@ -1468,11 +1446,7 @@ export class GoldMountainScene extends Phaser.Scene {
       }
     }
     if (!exit) return false;
-    p.car.x = exit.x;
-    p.car.y = exit.y - CAR.halfH;
-    p.car.vx = 0;
-    p.car.vy = 0;
-    p.car.grounded = true;
+    this.resetPlayerAtCell(p, exit.col, exit.row);
     return this.escapeWith(p.side, exit);
   }
 
@@ -1491,7 +1465,7 @@ export class GoldMountainScene extends Phaser.Scene {
   debugDamagePlayer(hero: PlayerId, amount: number): boolean {
     const p = this.sidePlayer(hero);
     if (!p || this.phase !== 'race' || p.out || p.escaped) return false;
-    if (!Number.isFinite(amount) || amount <= 0) return false;
+    if (!Number.isInteger(amount) || amount <= 0) return false;
     return this.damagePlayer(p.side, amount, 'debug');
   }
 
@@ -1504,22 +1478,29 @@ export class GoldMountainScene extends Phaser.Scene {
     );
   }
 
+  private resetTurtleAtCell(t: TurtleRuntime, col: number, row: number): void {
+    const viewDir = t.walker.viewDir;
+    t.walker = createWalker(col, row, viewDir);
+    t.contact = { left: 0, right: 0 };
+    t.targetSide = null;
+    t.targetHero = null;
+    t.recoil = null;
+  }
+
   debugPlaceTurtle(id: string, x: number, y: number): boolean {
     const t = this.findTurtle(id);
     if (!t || !this.hasLiveRound() || this.phase === 'matchEnd') return false;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const nx = Phaser.Math.Clamp(x, CAR_BOUNDS.minX, CAR_BOUNDS.maxX);
-    const ny = Phaser.Math.Clamp(y, CAR_BOUNDS.minY, CAR_BOUNDS.maxY);
-    if (!this.positionFree(nx, ny)) return false;
-    t.x = nx;
-    t.y = ny;
-    t.node = nearestWaypointId(nx, ny);
-    t.path = [];
-    t.segmentTarget = null;
-    t.segKind = null;
-    t.pursuit = null;
-    t.replanMs = 0;
-    t.contact = { left: 0, right: 0 };
+    const cell = nearestCell(x, y);
+    this.resetTurtleAtCell(t, cell.col, cell.row);
+    return true;
+  }
+
+  debugSetTurtleCell(id: string, col: number, row: number): boolean {
+    const t = this.findTurtle(id);
+    if (!t || !this.hasLiveRound() || this.phase === 'matchEnd') return false;
+    if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
+    this.resetTurtleAtCell(t, col, row);
     return true;
   }
 
@@ -1528,30 +1509,23 @@ export class GoldMountainScene extends Phaser.Scene {
     if (!t || this.ended || !Number.isFinite(ms)) return false;
     t.waitMs = Phaser.Math.Clamp(ms, 0, TURTLE_WAIT_Y_MS);
     if (t.waitMs === 0) {
-      t.replanMs = 0;
       t.contact = { left: 0, right: 0 };
+      t.chasing = false;
     }
     return true;
   }
 
   debugSetPhaseTimeLeft(ms: number): boolean {
     if (this.ended || !Number.isFinite(ms)) return false;
-    let max = INTRO_MS;
-    let value = ms;
     if (this.phase === 'race') {
-      max = this.timeLimitMs;
-      value = Math.max(0, ms);
-      this.timeLeftMs = Math.min(max, value);
+      this.timeLeftMs = Math.min(this.timeLimitMs, Math.max(0, ms));
       this.lastTickSec = -1;
     } else if (this.phase === 'intro') {
-      this.phaseTimeLeftMs = Math.min(max, Math.max(0, ms));
-      return true;
+      this.phaseTimeLeftMs = Math.min(INTRO_MS, Math.max(0, ms));
     } else if (this.phase === 'roundEnd') {
       this.phaseTimeLeftMs = Math.min(ROUND_END_MS, Math.max(0, ms));
-      return true;
     } else {
       this.phaseTimeLeftMs = Math.min(MATCH_END_MS, Math.max(0, ms));
-      return true;
     }
     return true;
   }
@@ -1561,32 +1535,29 @@ export class GoldMountainScene extends Phaser.Scene {
     const lName = PLAYERS[this.roster.leftHero].name;
     const rName = PLAYERS[this.roster.rightHero].name;
     if (heroOrDraw === 'draw') {
-      const outcome = resolveRound({
+      const outcome: RoundOutcome = {
+        kind: 'time',
+        winner: 'draw',
         escaped: null,
-        timeUp: true,
-        leftOut: false,
-        rightOut: false,
-        leftPoints: 0,
-        rightPoints: 0,
-        leftName: lName,
-        rightName: rName,
-      });
-      if (!outcome) return false;
-      outcome.kind = 'time';
-      outcome.winner = 'draw';
-      outcome.leftPoints = this.roundPoints.left;
-      outcome.rightPoints = this.roundPoints.right;
-      outcome.reason = `Draw round — shiitake points level at ${this.roundPoints.left}–${this.roundPoints.right}.`;
-      outcome.banner = "TIME'S UP!";
-      this.roundPoints = { left: 0, right: 0 };
+        leftPoints: this.roundPoints.left,
+        rightPoints: this.roundPoints.right,
+        reason: `Draw round — shiitake points level at ${this.roundPoints.left}–${this.roundPoints.right}.`,
+        banner: "TIME'S UP!",
+      };
       this.finishRound(outcome, null);
       return true;
     }
     const side = heroSide(this.roster, heroOrDraw);
     if (!side) return false;
-    const outcome = resolveRound({
+    const p = this.players[side];
+    if (p.out || p.escaped) return false;
+    p.escaped = true;
+    p.walker.dir = null;
+    p.walker.want = null;
+    p.surfaceFacing = side === 'left' ? 1 : -1;
+    const outcome = resolveRaceEnd({
       escaped: side,
-      timeUp: false,
+      timeLeftMs: this.timeLeftMs,
       leftOut: this.players.left.out,
       rightOut: this.players.right.out,
       leftPoints: this.roundPoints.left,
@@ -1595,18 +1566,10 @@ export class GoldMountainScene extends Phaser.Scene {
       rightName: rName,
     });
     if (!outcome) return false;
-    this.players[side].escaped = true;
-    this.players[side].car.vx = 0;
-    this.players[side].car.vy = 0;
     this.finishRound(outcome, null);
     return true;
   }
 
-  /**
-   * Forces the real timeout path right now: zeroes the race clock, then resolves through the normal
-   * timeout/points rules (`kind: 'time'`, overlay `TIME'S UP!`). A natural both-out round while time
-   * remains resolves as `kind: 'bothOut'` without calling this hook.
-   */
   debugResolveRoundNow(): boolean {
     if (this.phase !== 'race') return false;
     this.timeLeftMs = 0;
@@ -1632,14 +1595,14 @@ export class GoldMountainScene extends Phaser.Scene {
     const t = this.add
       .text(Phaser.Math.Clamp(x, 40, VIEW_W - 40), y, text, {
         fontFamily: FONT,
-        fontSize: '12px',
+        fontSize: '11px',
         color,
         stroke: '#1b140d',
         strokeThickness: 4,
       })
       .setOrigin(0.5)
       .setDepth(D_FLOAT);
-    this.addFx(t, 0, -62, 0, 780, 0, true);
+    this.addFx(t, 0, -58, 0, 780, 0, true);
   }
 
   private burstSparkle(x: number, y: number, tint: number, count: number): void {
@@ -1649,19 +1612,18 @@ export class GoldMountainScene extends Phaser.Scene {
       const img = this.add.image(x, y, TEX.sparkle).setDepth(D_FX).setTint(i % 2 === 0 ? 0xffe27a : tint).setScale(0.6);
       this.addFx(img, Math.cos(a) * sp, Math.sin(a) * sp - 30, 200, 420, 4, true);
     }
-    const ring = this.add.image(x, y, TEX.ring).setDepth(D_FX).setTint(tint).setScale(0.4).setAlpha(0.9);
+    const ring = this.add.image(x, y, TEX.ring).setDepth(D_FX).setTint(tint).setScale(0.35).setAlpha(0.9);
     this.fx.push({ obj: ring, vx: 0, vy: 0, gravity: 0, ageMs: 0, lifeMs: 320, spin: 0, fade: true, baseAlpha: 0.9 });
-  }
-
-  private burstDust(x: number, y: number): void {
-    const img = this.add.image(x, y, TEX.smoke).setDepth(D_FX).setAlpha(0.45).setScale(0.7);
-    this.addFx(img, 0, -20, 0, 240, 0, true);
   }
 
   private burstSmoke(x: number, y: number, count: number): void {
     for (let i = 0; i < count; i += 1) {
-      const img = this.add.image(x + ((i * 13) % 30) - 15, y, TEX.smoke).setDepth(D_FX).setAlpha(0.7).setScale(0.7 + (i % 3) * 0.2);
-      this.addFx(img, ((i % 5) - 2) * 22, -50 - (i % 4) * 16, -10, 620 + (i % 3) * 120, 0, true);
+      const img = this.add
+        .image(x + ((i * 13) % 26) - 13, y, TEX.smoke)
+        .setDepth(D_FX)
+        .setAlpha(0.7)
+        .setScale(0.7 + (i % 3) * 0.2);
+      this.addFx(img, ((i % 5) - 2) * 22, -46 - (i % 4) * 14, -10, 560 + (i % 3) * 100, 0, true);
     }
   }
 
@@ -1688,7 +1650,7 @@ export class GoldMountainScene extends Phaser.Scene {
       f.obj.rotation += f.spin * (dt / 1000);
       const t = Math.min(1, f.ageMs / f.lifeMs);
       if (f.fade) f.obj.alpha = f.baseAlpha * (1 - t);
-      if (f.obj instanceof Phaser.GameObjects.Image && f.obj.texture.key === TEX.ring) f.obj.setScale(0.4 + t * 0.7);
+      if (f.obj instanceof Phaser.GameObjects.Image && f.obj.texture.key === TEX.ring) f.obj.setScale(0.35 + t * 0.7);
       if (f.ageMs >= f.lifeMs) {
         f.obj.destroy();
         this.fx.splice(i, 1);
@@ -1700,7 +1662,6 @@ export class GoldMountainScene extends Phaser.Scene {
 
   private updateVisuals(dt: number): void {
     const t = this.elapsedMs;
-    // twinkles
     for (const tw of this.twinkles) {
       const ph = tw.getData('phase') as number;
       const s = 0.5 + 0.35 * Math.sin(t * 0.0035 + ph);
@@ -1708,17 +1669,14 @@ export class GoldMountainScene extends Phaser.Scene {
       tw.setScale(s);
       tw.rotation = Math.sin(t * 0.001 + ph) * 0.4;
     }
-    // exits glow pulse
     for (const ex of this.exits) {
       const ph = ex.label.getData('phase') as number;
-      ex.glow.setAlpha(0.45 + 0.25 * Math.sin(t * 0.004 + ph));
-      ex.glow.setScale(0.9 + 0.06 * Math.sin(t * 0.004 + ph));
-      ex.label.y = ex.spec.y - 95 + Math.sin(t * 0.004 + ph) * 1.5;
+      ex.glow.setAlpha(0.42 + 0.24 * Math.sin(t * 0.004 + ph));
+      ex.glow.setScale(0.8 + 0.06 * Math.sin(t * 0.004 + ph));
     }
-    // pickups bob
     for (const pk of this.pickups) {
       if (pk.collected) continue;
-      pk.img.y = pk.spec.y + Math.sin(t * 0.0042 + pk.phase) * 3;
+      pk.img.y = pk.spec.y + Math.sin(t * 0.0042 + pk.phase) * 2.6;
       pk.img.rotation = Math.sin(t * 0.003 + pk.phase) * 0.07;
     }
     this.updatePlayerVisuals(dt);
@@ -1730,113 +1688,96 @@ export class GoldMountainScene extends Phaser.Scene {
     const t = this.elapsedMs;
     for (const side of SIDES) {
       const p = this.players[side];
-      // contact state (max windup across turtles against this hero)
       let worst = 0;
       for (const tr of this.turtles) worst = Math.max(worst, tr.contact[side]);
       p.inContact = worst > 0 && !p.out && !p.escaped;
 
       if (p.escaped) {
-        p.ribbon.setVisible(false);
+        p.img.setVisible(false);
         p.tele.clear();
         p.nameText.setVisible(false);
         p.outChip.setVisible(false);
-        // surface celebration (bounce on the summit road)
         p.popMs += dt;
         const x = p.escapedAtX ?? 640;
         const bounce = Math.abs(Math.sin(p.popMs * 0.009)) * 26 * Math.max(0, 1 - p.popMs / 2600);
         const sx = x + Math.sin(p.popMs * 0.004) * 26 * Math.max(0, 1 - p.popMs / 2200);
-        p.surfaceRibbon.setVisible(true);
-        p.surfaceRibbon.setPosition(sx, SURFACE_Y - CAR.halfH + CAR_SPRITE_OFFSET_Y * SURFACE_SCALE - bounce + 4);
         const pop = Math.min(1, p.popMs / 260);
-        p.surfaceRibbon.setScale(SURFACE_SCALE * 0.55 + 0.45 * pop);
-        p.surfaceRibbon.rotation = Math.sin(p.popMs * 0.012) * 0.12;
-        p.surfaceRibbon.scaleX = Math.abs(p.surfaceRibbon.scaleX) * p.car.facing;
-        const sa = DRIVER_ANCHORS[p.hero];
-        p.surfaceDriver.setPosition((sa.fx - 0.5) * carDisplayWidth(p.hero), (sa.fy - 0.5) * CAR_DRAW_H);
+        p.surfaceImg.setVisible(true);
+        p.surfaceImg.setPosition(sx, SURFACE_Y - (CAR_SIDE_H * SURFACE_SCALE) / 2 - bounce);
+        p.surfaceImg.setScale(SURFACE_SCALE * (0.55 + 0.45 * pop));
+        p.surfaceImg.setRotation(Math.sin(p.popMs * 0.012) * 0.12);
+        p.surfaceImg.setFlipX(p.surfaceFacing < 0);
         continue;
       }
 
-      p.surfaceRibbon.setVisible(false);
-      p.ribbon.setVisible(true);
-      const floorY = p.car.y + CAR.halfH;
-      const ribbonY = p.car.y + CAR_SPRITE_OFFSET_Y;
-      // tilt: nose up while rising, nose down while falling, slight lean with speed on the ground
-      let targetTilt: number;
-      if (p.out) targetTilt = 0;
-      else if (!p.car.grounded) targetTilt = Phaser.Math.Clamp(p.car.vy / 900, -1, 1) * 0.2;
-      else targetTilt = -Phaser.Math.Clamp(p.car.vx / CAR.maxSpeed, -1, 1) * 0.045;
-      p.tilt += (targetTilt - p.tilt) * Math.min(1, dt / 80);
-      const wiggle = p.inContact ? Math.sin(t * 0.06) * 2.4 : 0;
-      p.ribbon.setPosition(p.car.x + wiggle, ribbonY);
-      p.ribbon.rotation = p.tilt;
-      p.ribbon.scaleX = p.car.facing;
-      p.ribbon.scaleY = 1;
-      // driver overlay at the cockpit anchor, never above the slab clip line
-      const a = DRIVER_ANCHORS[p.hero];
-      const dispW = carDisplayWidth(p.hero);
-      const dx = (a.fx - 0.5) * dispW;
-      const desired = (a.fy - 0.5) * CAR_DRAW_H;
-      const capped = Math.max(desired, floorY - DRIVER_TOP_LIMIT - ribbonY);
-      p.driver.setPosition(dx, capped);
-      p.driver.setDisplaySize(DRIVER_SIZE, DRIVER_SIZE);
-      if (p.out) {
-        p.driver.setPosition(dx - 4, capped + 6);
-        p.driver.setRotation(-0.32);
-      } else {
-        p.driver.setRotation(0);
+      p.surfaceImg.setVisible(false);
+      p.img.setVisible(true);
+      const view = walkerView(p.walker);
+      const facing = walkerFacing(p.walker);
+      const texKey = TEX.car(p.hero, view);
+      if (p.img.texture.key !== texKey) p.img.setTexture(texKey);
+      p.img.setFlipX(view === 'side' && facing < 0);
+      let rx = 0;
+      let ry = 0;
+      if (p.recoil && p.recoil.ms > 0) {
+        const k = p.recoil.ms / p.recoil.total;
+        rx = p.recoil.dx * k;
+        ry = p.recoil.dy * k;
       }
+      const wiggle = p.inContact ? Math.sin(t * 0.06) * 1.8 : 0;
+      const bob = p.out ? 0 : Math.sin(t * 0.012 + (side === 'left' ? 0 : 1.7)) * 0.9;
+      p.img.setPosition(p.walker.x + rx + wiggle, p.walker.y + ry + bob);
+      p.img.setRotation(p.out ? 0.12 : 0);
 
-      // tints / blink / out smoke
       if (p.out) {
-        p.sprite.setTint(0x5d5966);
-        p.driver.setTint(0x8a8792);
-        p.sprite.setAlpha(1);
-        p.driver.setAlpha(1);
+        p.img.setTint(0x6d6875);
+        p.img.setAlpha(1);
         p.smokeMs -= dt;
         if (p.smokeMs <= 0) {
           p.smokeMs = 170;
-          const sm = this.add.image(p.car.x + ((Math.floor(t / 170) % 3) - 1) * 10, p.car.y - 44, TEX.smoke).setDepth(D_FX).setAlpha(0.75).setScale(0.85);
-          this.addFx(sm, 12, -46, -8, 760, 0, true);
-          const fl = this.add.image(p.car.x + ((Math.floor(t / 110) % 2) ? 12 : -12), p.car.y - 26, TEX.flame).setDepth(D_FX + 1).setScale(0.9);
-          this.addFx(fl, 0, -34, 0, 300, 0, true);
+          const sm = this.add
+            .image(p.walker.x + ((Math.floor(t / 170) % 3) - 1) * 9, p.walker.y - 18, TEX.smoke)
+            .setDepth(D_FX)
+            .setAlpha(0.72)
+            .setScale(0.8);
+          this.addFx(sm, 12, -42, -8, 720, 0, true);
+          const fl = this.add
+            .image(p.walker.x + ((Math.floor(t / 110) % 2) ? 10 : -10), p.walker.y - 10, TEX.flame)
+            .setDepth(D_FX + 1)
+            .setScale(0.85);
+          this.addFx(fl, 0, -32, 0, 300, 0, true);
         }
       } else {
-        p.driver.clearTint();
         if (p.inContact) {
           const flash = Math.floor(t / 90) % 2 === 0;
-          p.sprite.setTint(flash ? 0xff9d9d : 0xffffff);
-          p.driver.setTint(flash ? 0xff9d9d : 0xffffff);
+          p.img.setTint(flash ? 0xff9d9d : 0xffffff);
         } else {
-          p.sprite.setTint(0xffffff);
+          p.img.clearTint();
         }
         if (p.iframesMs > 0) {
           const blink = Math.floor(t / 70) % 2 === 0;
-          p.sprite.setAlpha(blink ? 0.4 : 1);
-          p.driver.setAlpha(blink ? 0.4 : 1);
+          p.img.setAlpha(blink ? 0.4 : 1);
         } else {
-          p.sprite.setAlpha(1);
-          p.driver.setAlpha(1);
+          p.img.setAlpha(1);
         }
       }
 
-      // nameplate + out tag
-      const nx = Phaser.Math.Clamp(p.car.x, 70, VIEW_W - 70);
-      const nameY = Math.max(78, p.car.y - 106);
+      const nx = Phaser.Math.Clamp(p.walker.x, 72, VIEW_W - 72);
+      const nameY = Math.max(76, p.walker.y - 50);
       p.nameText.setVisible(true).setPosition(nx, nameY);
-      p.nameText.setAlpha(p.iframesMs > 0 ? 0.75 : 1);
+      p.nameText.setAlpha(p.iframesMs > 0 ? 0.72 : 1);
       if (p.out) {
-        p.outChip.setVisible(true).setPosition(nx, nameY - 4);
+        p.outChip.setVisible(true).setPosition(nx, nameY - p.nameText.height - 4);
         p.outChip.setAlpha(0.82 + 0.18 * Math.sin(t * 0.012));
       } else {
         p.outChip.setVisible(false);
       }
 
-      // contact telegraph above the hero: red bar filling while a turtle holds contact
       p.tele.clear();
       if (p.inContact) {
         const prog = contactProgress(worst, TURTLE_CONTACT_X_MS);
         const bx = nx - 30;
-        const by = nameY - 28;
+        const by = Math.max(6, nameY - p.nameText.height - 24);
         p.tele.fillStyle(0x140d14, 0.9);
         p.tele.fillRect(bx - 2, by - 2, 64, 14);
         p.tele.fillStyle(0x3a1f22, 1);
@@ -1855,60 +1796,68 @@ export class GoldMountainScene extends Phaser.Scene {
     const t = this.elapsedMs;
     for (const tr of this.turtles) {
       const waiting = tr.waitMs > 0;
-      tr.kart.setPosition(tr.x, tr.y - 6);
-      tr.kart.scaleX = tr.facing * 0.92;
-      tr.kart.scaleY = 0.92;
-      if (tr.segKind === 'hop' && tr.segmentTarget) {
-        const u = Math.min(1, tr.segT / tr.segDur);
-        tr.kart.rotation = Math.cos(Math.PI * u) * 0.3 * tr.facing;
-      } else if (waiting) {
-        tr.kart.rotation = Math.sin(t * 0.02 + tr.idx) * 0.16;
-      } else {
-        tr.kart.rotation = 0;
+      let rx = 0;
+      let ry = 0;
+      if (tr.recoil && tr.recoil.ms > 0) {
+        const k = tr.recoil.ms / tr.recoil.total;
+        rx = tr.recoil.dx * k;
+        ry = tr.recoil.dy * k;
       }
-      tr.kart.setDepth(D_TURTLE + tr.y * 0.01);
+      const view = walkerView(tr.walker);
+      const facing = walkerFacing(tr.walker);
+      const texKey = TEX.turtle(tr.idx, view);
+      if (tr.kart.texture.key !== texKey) tr.kart.setTexture(texKey);
+      tr.kart.setFlipX(view === 'side' && facing < 0);
+      tr.kart.setPosition(tr.walker.x + rx, tr.walker.y + ry);
+      if (waiting) {
+        tr.kart.setRotation(Math.sin(t * 0.02 + tr.idx) * 0.16);
+      } else {
+        tr.kart.setRotation(0);
+      }
+      tr.kart.setDepth(D_TURTLE + tr.walker.y * 0.01);
       tr.bars.clear();
-      // dizzy stars + WAIT bubble while waiting
+      const cx = tr.walker.x + rx;
+      const cy = tr.walker.y + ry;
       if (waiting) {
         tr.kart.setTint(0xfff0b0);
         tr.bubble.setVisible(true).setText('WAIT').setBackgroundColor('#ffd23f').setColor('#3a2208');
-        tr.bubble.setPosition(tr.x, tr.y - 62);
+        tr.bubble.setPosition(cx, cy - 25);
         const remain = waitProgress(tr.waitMs, TURTLE_WAIT_Y_MS);
         tr.stars.forEach((s, i) => {
           const a = t * 0.006 + (i * Math.PI * 2) / 3;
-          s.setVisible(true).setPosition(tr.x + Math.cos(a) * 24, tr.y - 50 + Math.sin(a) * 7);
+          s.setVisible(true).setPosition(cx + Math.cos(a) * 22, cy - 21 + Math.sin(a) * 5);
           s.rotation = t * 0.006;
         });
         tr.bars.fillStyle(0x140d14, 0.9);
-        tr.bars.fillRect(tr.x - 28, tr.y - 58 - 12, 56, 9);
+        tr.bars.fillRect(cx - 28, cy - 52, 56, 9);
         tr.bars.fillStyle(0xffd23f, 1);
-        tr.bars.fillRect(tr.x - 26, tr.y - 58 - 10, Math.round(52 * remain), 5);
+        tr.bars.fillRect(cx - 26, cy - 50, Math.round(52 * remain), 5);
       } else {
         tr.kart.clearTint();
         tr.stars.forEach((s) => s.setVisible(false));
         let anyContact = false;
         let prog = 0;
-        SIDES.forEach((side) => {
+        for (const side of SIDES) {
           const ms = tr.contact[side];
           if (ms > 0) {
             anyContact = true;
             prog = Math.max(prog, contactProgress(ms, TURTLE_CONTACT_X_MS));
           }
-        });
+        }
         if (anyContact) {
+          tr.kart.setTint(Math.floor(t / 90) % 2 === 0 ? 0xffb0b0 : 0xffffff);
           tr.bubble.setVisible(true).setText('!').setBackgroundColor('#ff5a4a').setColor('#2a0a0a');
-          tr.bubble.setPosition(tr.x, tr.y - 62);
+          tr.bubble.setPosition(cx, cy - 25);
           tr.bubble.setScale(1 + 0.12 * Math.sin(t * 0.03));
-          const shake = Math.sin(t * 0.07) * 1.6;
-          tr.kart.x += shake;
+          tr.kart.x += Math.sin(t * 0.07) * 1.6;
           tr.bars.fillStyle(0x140d14, 0.9);
-          tr.bars.fillRect(tr.x - 30, tr.y - 76, 60, 13);
+          tr.bars.fillRect(cx - 30, cy - 53, 60, 13);
           tr.bars.fillStyle(0x3a1f22, 1);
-          tr.bars.fillRect(tr.x - 28, tr.y - 74, 56, 9);
+          tr.bars.fillRect(cx - 28, cy - 51, 56, 9);
           tr.bars.fillStyle(0xff4a3a, 1);
-          tr.bars.fillRect(tr.x - 28, tr.y - 74, Math.round(56 * prog), 9);
+          tr.bars.fillRect(cx - 28, cy - 51, Math.round(56 * prog), 9);
           tr.bars.fillStyle(0xffd0c0, 1);
-          tr.bars.fillRect(tr.x - 28, tr.y - 74, Math.round(56 * prog), 3);
+          tr.bars.fillRect(cx - 28, cy - 51, Math.round(56 * prog), 3);
         } else {
           tr.bubble.setVisible(false);
           tr.bubble.setScale(1);
@@ -1924,14 +1873,13 @@ export class GoldMountainScene extends Phaser.Scene {
       const outA = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
       this.introBanner.setAlpha(Math.min(1, inA) * outA);
       this.introBanner.setScale(0.86 + 0.14 * Math.min(1, p / 0.16));
-      this.introBanner.y = 300 - 10 * Math.max(0, (p - 0.82) / 0.18);
+      this.introBanner.y = 330 - 10 * Math.max(0, (p - 0.82) / 0.18);
     }
     if (this.phase === 'matchEnd') {
       const q = 1 - this.phaseTimeLeftMs / MATCH_END_MS;
       this.matchBanner.setAlpha(Math.min(1, q / 0.15));
       this.matchBanner.setScale(0.85 + 0.15 * Math.min(1, q / 0.15));
     }
-    // chips (blocky round-win pips: filled = round won, hollow = still to win)
     const l = this.players.left;
     const r = this.players.right;
     this.layoutChip(this.chips.left, l.hero, this.match.roundWins.left, this.roundPoints.left, l.out);

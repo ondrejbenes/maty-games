@@ -97,6 +97,11 @@ export class Sfx {
     this.noise(0.06, 0.025, 900, 1400);
   }
 
+  /** Short turning / reversing blip. */
+  turn(): void {
+    this.tone(300, 0.05, 'square', 0.028, 360);
+  }
+
   /** Contact windup starts. */
   alarm(): void {
     this.tone(620, 0.07, 'square', 0.045);
