@@ -1,0 +1,154 @@
+{
+  "generator": "assets/cars/processed/prepare_cars.py",
+  "work_dim": [
+    1600,
+    1200
+  ],
+  "ref_dim": [
+    1000,
+    750
+  ],
+  "pad": 8,
+  "box": [
+    520,
+    340
+  ],
+  "cars": {
+    "mario": {
+      "desc": "Blue/red Hot Wheels-style open-wheel race car, yellow windshield, red accents, black/red wheels, \"HOT\" side decals, rear wing.",
+      "src": "assets/cars/mario.jpg",
+      "out": "public/sprites/cars/mario.png",
+      "src_md5": "f701255a769334141b18610d282da7bd",
+      "src_dim": [
+        4000,
+        3000
+      ],
+      "work_dim": [
+        1600,
+        1200
+      ],
+      "mirrored": true,
+      "work_bbox_mirrored": [
+        375,
+        188,
+        1325,
+        970
+      ],
+      "content_dim": [
+        413,
+        340
+      ],
+      "canvas_dim": [
+        429,
+        356
+      ],
+      "scale": 0.43478260869565216,
+      "probe_ref": [
+        270,
+        470
+      ]
+    },
+    "luigi": {
+      "desc": "Black sports car, yellow windows, big black rear wing/spoiler, grey splitter and front chin bumper, side livery.",
+      "src": "assets/cars/luigi.jpg",
+      "out": "public/sprites/cars/luigi.png",
+      "src_md5": "dc637f530199f6fe01f8c156175be78d",
+      "src_dim": [
+        4000,
+        3000
+      ],
+      "work_dim": [
+        1600,
+        1200
+      ],
+      "mirrored": true,
+      "work_bbox_mirrored": [
+        355,
+        205,
+        1246,
+        922
+      ],
+      "content_dim": [
+        423,
+        340
+      ],
+      "canvas_dim": [
+        439,
+        356
+      ],
+      "scale": 0.47419804741980476,
+      "probe_ref": [
+        360,
+        430
+      ]
+    },
+    "peach": {
+      "desc": "Blue classic VW Beetle with wood side panels, chrome bumpers, white-wall-ish steel wheels, patina/scratches.",
+      "src": "assets/cars/peach.jpg",
+      "out": "public/sprites/cars/peach.png",
+      "src_md5": "54380a4e6a09cde78cf5e61d1ac6e7b9",
+      "src_dim": [
+        4000,
+        3000
+      ],
+      "work_dim": [
+        1600,
+        1200
+      ],
+      "mirrored": true,
+      "work_bbox_mirrored": [
+        330,
+        205,
+        1189,
+        885
+      ],
+      "content_dim": [
+        430,
+        340
+      ],
+      "canvas_dim": [
+        446,
+        356
+      ],
+      "scale": 0.5,
+      "probe_ref": [
+        350,
+        400
+      ]
+    },
+    "daisy": {
+      "desc": "Silver/grey classic racer, checker roof + red stripes, red interior, \"106\" race number, silver rear wing, chrome bumpers.",
+      "src": "assets/cars/daisy.jpg",
+      "out": "public/sprites/cars/daisy.png",
+      "src_md5": "a8f27a6098744cee410430d15a00138e",
+      "src_dim": [
+        4000,
+        3000
+      ],
+      "work_dim": [
+        1600,
+        1200
+      ],
+      "mirrored": true,
+      "work_bbox_mirrored": [
+        437,
+        248,
+        1118,
+        843
+      ],
+      "content_dim": [
+        389,
+        340
+      ],
+      "canvas_dim": [
+        405,
+        356
+      ],
+      "scale": 0.5714285714285714,
+      "probe_ref": [
+        370,
+        440
+      ]
+    }
+  }
+}
