@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { registry, MinigameRegistry } from './registry';
-import { SIDE_KEYS, buildControlsHint, getControlRows, getGameSideKeys, gameUsesRoundLength } from './config';
+import { SIDE_KEYS, buildControlsHint, buildDifficultyOptions, buildResultsKicker, getControlRows, getGameSideKeys, gameUsesRoundLength, gameUsesSeason } from './config';
 import type { MinigameDefinition, PlayerId } from './types';
 
 const fakeGame = (id: string): MinigameDefinition => ({
@@ -47,12 +47,13 @@ describe('MinigameRegistry', () => {
 });
 
 describe('app registry', () => {
-  it('registers platformer first (default) and little-houses second, with unique ids', () => {
+  it('registers platformer first (default), little-houses second and gold-mountain third, with unique ids', () => {
     const list = registry.list();
-    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses']);
+    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses', 'gold-mountain']);
     expect(new Set(list.map((game) => game.id)).size).toBe(list.length);
     expect(registry.has('platformer')).toBe(true);
     expect(registry.has('little-houses')).toBe(true);
+    expect(registry.has('gold-mountain')).toBe(true);
     for (const game of list) {
       expect(game.title.length).toBeGreaterThan(0);
       expect(game.tagline.length).toBeGreaterThan(0);
@@ -144,5 +145,79 @@ describe('app registry', () => {
     expect(buildControlsHint(keys, game.controls.peach, game.controls.luigi)).toBe(
       'P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.',
     );
+  });
+
+  it('registers Gold Mountain with kid-friendly metadata, no round length, no season and a trusted winner', () => {
+    const game = registry.get('gold-mountain');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.title).toBe('Gold Mountain');
+    expect(game.usesRoundLength).toBe(false);
+    expect(gameUsesRoundLength(game)).toBe(false);
+    expect(game.usesSeason).toBe(false);
+    expect(gameUsesSeason(game)).toBe(false);
+    expect(gameUsesSeason(registry.get('platformer'))).toBe(true);
+    expect(gameUsesSeason(registry.get('little-houses'))).toBe(true);
+    expect(game.trustWinner).toBe(true);
+    expect(game.tagline.toLowerCase()).toContain('maze');
+    expect(game.tagline.toLowerCase()).toContain('best of three');
+    for (const word of ['car', 'turtles', 'shiitake', 'exit pipe', 'hearts', 'rounds']) {
+      expect(game.description.toLowerCase()).toContain(word);
+    }
+  });
+
+  it('gives Gold Mountain drive/hop side keys with no attack row and Drive/Hop for all four heroes', () => {
+    const game = registry.get('gold-mountain');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.sideKeys).toEqual({
+      left: { move: 'A / D', jump: 'W', attack: '' },
+      right: { move: '← / →', jump: '↑', attack: '' },
+    });
+    expect(Object.keys(game.controls).sort()).toEqual([...HEROES].sort());
+    for (const hero of HEROES) {
+      expect(game.controls[hero]).toEqual({ move: 'Drive', jump: 'Hop', attack: '' });
+    }
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(keys.left).toEqual({ move: 'A / D', jump: 'W', attack: '' });
+    expect(keys.right).toEqual({ move: '← / →', jump: '↑', attack: '' });
+    // SIDE_KEYS is never mutated by the override merge.
+    expect(SIDE_KEYS.left).toEqual({ move: 'A / D', jump: 'W', attack: 'F' });
+    expect(SIDE_KEYS.right).toEqual({ move: '← / →', jump: '↑', attack: 'Num 0' });
+  });
+
+  it('renders two lobby rows per active Gold Mountain hero (Drive + Hop, no attack)', () => {
+    const game = registry.get('gold-mountain')!;
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(getControlRows(keys.left, game.controls.mario)).toEqual([
+      { slot: 'move', keys: 'A / D', action: 'Drive' },
+      { slot: 'jump', keys: 'W', action: 'Hop' },
+    ]);
+    expect(getControlRows(keys.right, game.controls.peach)).toEqual([
+      { slot: 'move', keys: '← / →', action: 'Drive' },
+      { slot: 'jump', keys: '↑', action: 'Hop' },
+    ]);
+    expect(buildControlsHint(keys, game.controls.peach, game.controls.daisy)).toBe(
+      'P1 left keys: A / D + W · P2 right keys: ← / → + ↑ · P2 gets the other hero.',
+    );
+  });
+
+  it('maps Gold Mountain difficulty hints to the exact escape time limits (100s / 80s / 60s)', () => {
+    const game = registry.get('gold-mountain')!;
+    expect(game.difficultyHints).toEqual({ easy: '100s to escape', normal: '80s to escape', hard: '60s to escape' });
+    expect(buildDifficultyOptions(game)).toEqual([
+      { value: 'easy', label: 'EASY', hint: '100s to escape' },
+      { value: 'normal', label: 'NORMAL', hint: '80s to escape' },
+      { value: 'hard', label: 'HARD', hint: '60s to escape' },
+    ]);
+    // other games keep the default hints
+    expect(buildDifficultyOptions(registry.get('platformer')).map((o) => o.hint)).toEqual([
+      'Lighter enemy HP',
+      'Standard enemy HP',
+      'Tougher enemy HP',
+    ]);
+    // both round length and season off -> kicker keeps only the difficulty
+    expect(buildResultsKicker(120, 'hard', 'spring', false, false)).toBe('ROUND COMPLETE · HARD');
+    expect(buildResultsKicker(60, 'easy', 'random', false, false)).toBe('ROUND COMPLETE · EASY');
   });
 });
