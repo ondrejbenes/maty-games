@@ -25,22 +25,29 @@ swappable hero/keyboard sides; Brawl and Little Houses use seasons, Gold Mountai
   +300; squishing it wipes the killer's whole score to 0; shiitake swats per hero (Mario/Luigi/Peach/
   Daisy); four seasons/weather; **no round length** (`usesRoundLength: false`). Gameplay rules/constants
   and dev hook: `docs/LITTLE_HOUSES.md`.
-- **Gold Mountain** is a fixed side-view car race out of a 4-level mine-tunnel maze under a mountain:
-  5 green warp-pipe exits (any exit wins the round), 18 stationary shiitake pickups (+10 each), 3
-  chasing turtle karts (contact windup 1.2 s → −1 heart; after a hit that turtle WAITs 3 s; 5 hearts,
-  0 = out for the round), and hatch hop-climbing. It is **best of three** (`ROUNDS_TO_WIN = 2`, max 3):
-  round won by escaping first, else at timer 0 by higher this-round shiitake points (tie = drawn
-  round); overall winner = more round wins, then higher total shiitake points, else draw — so the
-  overall winner can have fewer total points. Difficulty changes only the round time limit
+- **Gold Mountain** (v2 redesign) is a fixed side-view car race through an **8×6 lane-grid mine-tunnel
+  maze** (48 cells) under a mountain. Cars drive centre-to-centre in four directions through the
+  passages — **no jump, gravity or attack** (fresh direction taps are buffered 160 ms with priority
+  over still-held keys until executed/expired; pause, blur and round resets clear pending taps);
+  **3 green warp-pipe exits** all on the top underground row
+  (any exit wins the round), **22 stationary shiitake pickups** (+10 each, reset each round), and 3
+  chasing turtle karts that follow the maze graph (contact windup 1.2 s → −1 heart; after a hit that
+  turtle WAITs 3 s; 5 hearts, 0 = out for the round). It is **best of three** (`ROUNDS_TO_WIN = 2`, max
+  3): round won by escaping first, else at timer 0 by higher this-round shiitake points (tie = drawn
+  round), and both cars out resolves on the same points rule as `bothOut` (`BOTH CARS WRECKED!`) rather
+  than a timeout; overall winner = more round wins, then higher total shiitake points, else draw — so
+  the overall winner can have fewer total points. Difficulty changes only the round time limit
   (Easy 100 s / Normal 80 s / Hard 60 s, advertised via `difficultyHints`). It sets
-  `usesRoundLength: false`, `usesSeason: false`, `trustWinner: true` and `difficultyHints`; results
-  kicker is `ROUND COMPLETE · <DIFFICULTY>`. Gameplay rules/constants and dev hook:
-  `docs/GOLD_MOUNTAIN.md`.
+  `usesRoundLength: false`, `usesSeason: false`, `trustWinner: true`, `difficultyHints` and a single-row
+  `sideKeys` layout (`W A S D` / `← ↑ ↓ →` Drive, empty jump/attack); results kicker is
+  `ROUND COMPLETE · <DIFFICULTY>`. Gameplay rules/constants and dev hook: `docs/GOLD_MOUNTAIN.md`.
 
-All four hero sprites are canonically right-facing (Mario's photo cutout is mirrored before the M is
-drawn; Luigi's photographed power glove is removed from the sprite and drawn in-game); Gold Mountain car
-sprites are photo cutouts mirrored to face right with procedural driver busts overlaid in-game. This
-document remains the authority for the shell contract and the boundary between engine and minigames.
+All four Brawl/Little Houses hero sprites are canonically right-facing (Mario's photo cutout is mirrored
+before the M is drawn; Luigi's photographed power glove is removed from the sprite and drawn in-game).
+Gold Mountain cars are procedural 3-view sprites (side 80×38, rear/front 48×46) with visible drivers
+baked in; the photo cutouts in `public/sprites/cars/` are kept as reference/inspiration only and are not
+loaded at runtime. This document remains the authority for the shell contract and the boundary between
+engine and minigames.
 
 ## Ownership
 
@@ -49,7 +56,7 @@ document remains the authority for the shell contract and the boundary between e
 | `src/games/<id>/**` | Game | Owns everything inside the 16:9 mount. Keep the game's exported `MinigameDefinition`. Pure rules/constants belong in `rules.ts`, not duplicated in the scene. |
 | `src/engine/**`, `src/ui/**`, `src/main.ts`, `index.html` | Engine | Do not edit for gameplay needs. If a real contract gap blocks a game, make the smallest change, update this document, and report it. |
 | `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach and Daisy are procedural right-facing voxel art (`src/games/platformer/hero-art.ts`), not photos. |
-| `public/sprites/cars/{mario,luigi,peach,daisy}.png` | Sprites | Gold Mountain car cutouts from `assets/cars/*.jpg` (4000×3000 photos), mirrored to face right, content height 340 px, no drivers baked in (blocky drivers are drawn in-game). Load from `/sprites/cars/*.png`; do not overwrite or restore unmirrored/untrimmed versions. Pipeline/verification: `assets/cars/processed/`, `public/sprites/cars/README.md`. |
+| `public/sprites/cars/{mario,luigi,peach,daisy}.png` | Sprites (reference) | Toy-car photo cutouts from `assets/cars/*.jpg` (4000×3000 photos), mirrored to face right, content height 340 px, no drivers baked in. **Reference/inspiration only since Gold Mountain v2** — the game draws its own procedural 3-view cars and makes no `/sprites/cars/*.png` requests at runtime. Do not overwrite or restore unmirrored/untrimmed versions. Pipeline/verification: `assets/cars/processed/`, `public/sprites/cars/README.md`. |
 | `assets/`, `assets/cars/` | Source photos | Do not modify the source photos. Player-sprite scripts/previews live in `assets/processed/` (`public/sprites/README.md`); car scripts/meta/previews live in `assets/cars/processed/` (`public/sprites/cars/README.md`). |
 
 ## File map
@@ -78,18 +85,18 @@ src/games/little-houses/scene.ts  LittleHousesScene (Phaser.Scene): phase state 
 src/games/little-houses/art.ts    procedural town/season backdrop, houses, fx, enemy, weather textures
 src/games/little-houses/sfx.ts    WebAudio-synth SFX (knock, door, swat, hit, pop, hurt, KO, respawn, fanfare/bonus/sad, tick, time-up)
 src/games/little-houses/rules.test.ts pure Little Houses rule tests (47 tests)
-src/games/gold-mountain/index.ts  goldMountainGame definition (usesRoundLength: false, usesSeason: false, trustWinner: true, difficultyHints, drive/hop sideKeys/controls) + create(ctx), pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
-src/games/gold-mountain/rules.ts  pure constants + helpers (time limits/hints, car physics `stepCar`/`CAR`, maze floors/hatches/solids/exits/pickups/starts + `validateMaze`/reachability, turtle waypoint graph/paths, contact X/Y timers, pickup score, round resolution + best-of-three/tiebreak, HUD/input)
-src/games/gold-mountain/scene.ts  GoldMountainScene (Phaser.Scene): round/match state machine, capture-phase input, cars + drivers, kinematic turtle chasers, pickups, exits, telegraph/WAIT/OUT visuals, in-canvas UI, HUD push, debug methods
-src/games/gold-mountain/art.ts    procedural mountain/tunnel/pipe/enemy/driver/FX textures + car metrics + `DRIVER_ANCHORS`
-src/games/gold-mountain/sfx.ts    WebAudio-synth SFX (pickup, engine, hop, alarm, thud, wait, warp, round win, out, fanfare, tick, time-up)
-src/games/gold-mountain/rules.test.ts pure Gold Mountain rule tests (72 tests)
-public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification); cars/{mario,luigi,peach,daisy}.png + cars/README.md
+src/games/gold-mountain/index.ts  goldMountainGame definition (usesRoundLength: false, usesSeason: false, trustWinner: true, difficultyHints, WASD/arrow Drive-only sideKeys/controls) + create(ctx), pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
+src/games/gold-mountain/rules.ts  pure constants + helpers (time limits/hints, 8×6 maze `MAZE_H`/`MAZE_V` + `openMask`/`bfsDistances`/`shortestDirPath`/`shortestCellPath`/`firstStepTowards`/`nearestCell`/`validateMaze`, exits/pickups/starts/turtles, lane-locked walker `createWalker`/`pressWalkerDir`/`reverseWalker`/`stepWalker`, fresh-press tap buffer `createTapBuffer`/`bufferTap`/`clearTapBuffer`/`stepBufferedWalker`, views `viewForDir`/`facingForDir`/`walkerView`, contact X/Y + pickup score, `resolveRound`/`resolveRaceEnd` + best-of-three/tiebreak, HUD/input helpers)
+src/games/gold-mountain/scene.ts  GoldMountainScene (Phaser.Scene): round/match state machine, capture-phase 8-code input with fresh-press tap buffer (priority over held keys; cleared on pause/blur/reset), lane-locked cars via `stepBufferedWalker`/`stepWalker`, BFS cell-graph turtle chasers, pickups, exits, telegraph/WAIT/OUT visuals, in-canvas UI, HUD push, debug methods
+src/games/gold-mountain/art.ts    procedural 2-layer mountain/8×6-tunnel board, pipes/pickups/FX, 4 heroes × 3 views (side 80×38, rear/front 48×46) + 3 turtle karts × 3 views with baked drivers
+src/games/gold-mountain/sfx.ts    WebAudio-synth SFX (pickup, engine, turn blip, alarm, thud, wait, warp, round win, out, fanfare, tick, time-up)
+src/games/gold-mountain/rules.test.ts pure Gold Mountain rule tests (86 tests)
+public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification); cars/{mario,luigi,peach,daisy}.png + cars/README.md (reference-only cutouts, not loaded by gameplay)
 assets/                        source photos + assets/processed/ sprite scripts/previews + assets/cars/ (car photos + processed/ scripts/meta/previews)
 docs/ENGINE_CONTRACT.md        this file
 docs/PLATFORMER.md             Block Bros. Brawl gameplay rules, physics, enemy tables, audio, dev hook API
 docs/LITTLE_HOUSES.md          Little Houses spec + implementation notes (town grid, phases, balance, red flows, debug hook)
-docs/GOLD_MOUNTAIN.md          Gold Mountain spec + implementation notes (metadata, time limits, best-of-three/trustWinner, car physics, maze, turtles, debug hook)
+docs/GOLD_MOUNTAIN.md          Gold Mountain v2 spec + implementation notes (metadata, time limits, best-of-three/trustWinner, 8×6 maze, lane driving, 3-view cars, turtles, debug hook)
 docs/...                       gameplay docs for other/future games
 README.md                      user-facing overview: quick start, controls, scripts, adding a game
 AGENTS.md                      operating guide for coding agents
@@ -281,7 +288,8 @@ results --Change Settings--------------------------> lobby
    enemy HP or the escape time limit advertised by the game's `difficultyHints`); the engine applies
    no multipliers. `season === 'random'` must be
    resolved to a concrete `SeasonId` (and a fresh arena layout chosen) by the game on every new
-   instance/round. Only the two active heroes (`leftHero`, `rightHero`) play; the other two are
+   instance/round; a game with `usesSeason: false` (Gold Mountain) may ignore `config.season`.
+   Only the two active heroes (`leftHero`, `rightHero`) play; the other two are
    inactive, receive no input and must stay zeroed. Weapons/abilities stay tied to hero identity
    (platformer: Mario Sword, Luigi Power Glove, Peach Heart Wand ranged projectile, Daisy Flower
    Hammer). In the platformer, keys and start/respawn positions follow the keyboard side (left-side
@@ -402,10 +410,10 @@ results --Change Settings--------------------------> lobby
   the scene is active (nothing is prevented while paused; the overlay keeps normal keys). The platformer
   maps eight codes (`KeyA`, `KeyD`, `KeyW`, `KeyF`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `Numpad0`);
   Little Houses maps ten for 4-directional movement + action (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `KeyF`,
-  `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Numpad0`); Gold Mountain maps six for drive + hop
-  (`KeyA`, `KeyD`, `KeyW`, `ArrowLeft`, `ArrowRight`, `ArrowUp`; no attack key, edge-triggered hop with
-  no auto-hop). `sideKeys` only changes lobby labels; each game's real key handling stays in its own
-  scene.
+  `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Numpad0`); Gold Mountain maps eight for
+  4-directional lane driving (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `ArrowUp`, `ArrowLeft`, `ArrowDown`,
+  `ArrowRight`; no jump/attack key, held keys newest-first via `pickDirFromHeld`). `sideKeys` only
+  changes lobby labels; each game's real key handling stays in its own scene.
 - **Phaser keyboard caveat:** Phaser's keyboard plugin ignores events that are already
   `defaultPrevented`, so engine-prevented Arrow/Space keydowns never reach Phaser key objects. A
   Phaser game that needs those keys must either:
@@ -487,7 +495,7 @@ Move and `Num 0` Knock / Swat; hint `P1 left keys: W A S D + F · P2 right keys:
 P2 gets the other hero.`; results kicker omits the duration (e.g. `ROUND COMPLETE · NORMAL · SPRING`).
 Gameplay keys themselves are read by the game; `sideKeys` only controls lobby copy.
 
-Example for a game without round length, seasons or an attack key that trusts its own winner (Gold
+Example for a game without round length, seasons, jump or attack that trusts its own winner (Gold
 Mountain):
 
 ```ts
@@ -496,22 +504,22 @@ usesSeason: false,
 trustWinner: true,
 difficultyHints: { easy: '100s to escape', normal: '80s to escape', hard: '60s to escape' },
 sideKeys: {
-  left: { move: 'A / D', jump: 'W', attack: '' },
-  right: { move: '← / →', jump: '↑', attack: '' },
+  left: { move: 'W A S D', jump: '', attack: '' },
+  right: { move: '← ↑ ↓ →', jump: '', attack: '' },
 },
 controls: {
-  mario: { move: 'Drive', jump: 'Hop', attack: '' },
-  luigi: { move: 'Drive', jump: 'Hop', attack: '' },
-  peach: { move: 'Drive', jump: 'Hop', attack: '' },
-  daisy: { move: 'Drive', jump: 'Hop', attack: '' },
+  mario: { move: 'Drive', jump: '', attack: '' },
+  luigi: { move: 'Drive', jump: '', attack: '' },
+  peach: { move: 'Drive', jump: '', attack: '' },
+  daisy: { move: 'Drive', jump: '', attack: '' },
 },
 ```
 
 Lobby result: ROUND LENGTH and SEASON hidden; difficulty hints show the escape time limits; cards show
-P1 `A / D` Drive + `W` Hop, P2 `← / →` Drive + `↑` Hop; hint `P1 left keys: A / D + W · P2 right keys:
-← / → + ↑ · P2 gets the other hero.`; results kicker is `ROUND COMPLETE · <DIFFICULTY>` (no duration
-or season) and the game's declared active-hero/`'draw'` winner is preserved by `trustWinner: true` even
-when its displayed points are lower.
+one row per side — P1 `W A S D` Drive, P2 `← ↑ ↓ →` Drive; hint `P1 left keys: W A S D · P2 right keys:
+← ↑ ↓ → · P2 gets the other hero.`; results kicker is `ROUND COMPLETE · <DIFFICULTY>` (no duration or
+season) and the game's declared active-hero/`'draw'` winner is preserved by `trustWinner: true` even when
+its displayed points are lower.
 
 ## Registry
 
@@ -537,9 +545,9 @@ present and valid).
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **258 tests** today —
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **272 tests** today —
   38 config + 13 registry (engine 51), 88 platformer rules (`platformer/rules.test.ts`), 47 Little
-  Houses rules (`little-houses/rules.test.ts`) and 72 Gold Mountain rules
+  Houses rules (`little-houses/rules.test.ts`) and 86 Gold Mountain rules
   (`gold-mountain/rules.test.ts`). Pure gameplay helpers can be tested the same way. Because
   `registry.test.ts` imports the registered game definitions (and asserts order `['platformer',
   'little-houses', 'gold-mountain']`), every game `index.ts` must be Node-import-safe (no top-level
@@ -594,15 +602,18 @@ present and valid).
   shapes.
 - Gold Mountain exposes `window.__goldMountainDebug` in dev builds only (gated by
   `import.meta.env.DEV`, deleted on destroy): `snapshot()` (live state: `phase`, `round`, timers,
-  `difficulty`, roster/sides, `wins`/`roundWins`, `totalPoints`/`totals`, `roundPoints`, `hp`/`maxHp`,
-  active-two `players`, `turtles`, `pickups`, `exits`, `matchWinner`, `lastRoundReason`,
-  `roundHistory`, `constants`, `paused`/`ended`; booting/destroyed snapshot has resolved roster,
-  season-independent defaults), `placePlayer(hero, x, y)`, `enterExit(hero, exitId?)`,
-  `collectPickup(id, hero?)`, `damagePlayer(hero, amount)`, `placeTurtle(id, x, y)`,
+  `difficulty`, roster/sides, `wins`/`roundWins`, `points`/`totalPoints`/`totals`, `roundPoints`,
+  `hp`/`maxHp`, active-two `players` with `col`/`row`/`dir`/`viewDir`/`view`/`moving`/`facing`/
+  `driverVisible`, `turtles` with `col`/`row`/`dir`/`view`/`state`/`waitMs`, `pickups`/`exits` with
+  `col`/`row`, `maze` dims+starts, `matchWinner`, `lastRoundReason`, `roundHistory`, `constants`,
+  `paused`/`ended`; booting/destroyed snapshot has resolved roster defaults), `placePlayer(hero, x, y)`
+  (snaps to nearest grid cell centre), `setPlayerCell(hero, col, row)`, `enterExit(hero, exitId?)`
+  (top-row pipes, e.g. `pipe-left`/`EXIT 1`), `collectPickup(id, hero?)` (`p1`..`p22`),
+  `damagePlayer(hero, amount)`, `placeTurtle(id, x, y)` / `setTurtleCell(id, col, row)`,
   `setTurtleWait(id, ms)` (clamped 0..3000), `setPhaseTimeLeft(ms)` (current phase countdown; during
   `race` sets the round clock), `forceRoundWinner(heroOrDraw)` (race only; hero escape path or
-  `'draw'`), `resolveRoundNow()` (race only; real timeout/points rules). See `docs/GOLD_MOUNTAIN.md`
-  for full shapes.
+  `'draw'`), `resolveRoundNow()` (race only; real timeout path — natural both-out resolves itself as
+  `bothOut`). See `docs/GOLD_MOUNTAIN.md` for full shapes.
 - None of the debug hooks (`__minigameDebug`, `__platformerDebug`, `__littleHousesDebug`,
   `__goldMountainDebug`) is installed in production builds (`vite build`); keep new hooks dev-only,
   minimal, and cleaned up on destroy. `setEnemyFuse` and the other dev-hook identifiers are absent from

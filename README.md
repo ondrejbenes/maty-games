@@ -123,16 +123,16 @@ P1's attack is on `F` and P2's is on the numeric keypad's `0` (`Num 0`, works wi
 
 ## Gold Mountain
 
-A side-view cross-section of a mountain: summit road at the top, four tunnel levels of a mine maze below. Two heroes race their **toy cars** out of the maze while three **evil turtle karts** chase them. It is a **best-of-three**: first to win 2 rounds takes the match.
+A side-view cross-section of a mountain: sky and summit road at the top, an **8×6 grid of mine tunnels** (48 cells) below. Two heroes drive **toy cars** in four directions while three **evil turtle karts** chase them. It is a **best-of-three**: first to win 2 rounds takes the match.
 
 ### How to play
 
-- **Goal:** drive and hop through the tunnels to touch any of the **5 classic green warp-pipe exits** (spread across the upper levels; none on the starting bottom level). Touching a pipe instantly wins that round and pops your car out on the summit. There are no upgrades or attacks — just driving, hopping and dodging.
-- **Pickups:** **18 stationary shiitake** are scattered on floors and in the air (some need a hop). Each is **+10 points** to the collector and respawns every round. Escaping first scores no extra points; points are the tiebreaker, not the main win condition.
-- **Turtles:** three turtle karts patrol the tunnels and chase the nearest car along waypoint paths. If a turtle overlaps your car for **1.2 seconds** continuously (a `!` bubble and red bar fill as a warning), you lose **1 heart** and get knocked back with 0.9 s of blinking invulnerability. Drive away before the bar fills to reset it. After landing a hit, that turtle **WAITs for 3 seconds** (dizzy stars) and cannot chase or hurt anyone, then resumes its hunt; each turtle has its own timer.
-- **Hearts:** each hero has **5 hearts per round**. At 0 you are **OUT OF THE RACE** for that round (wrecked car, cannot move, collect or exit) until the next round resets hearts to 5. A round does not end just because one car is out.
-- **Hopping:** press Hop to jump; inside tunnels the ceiling caps the hop, so climbing to the room above means standing under a **hatch** (an opening in the slab above) and hopping while steering toward the next room. Driving off a hatch drops you down a level.
-- **Best of three:** each round ends the moment someone escapes. If the round timer reaches 0 with no escape (or both cars are wrecked), the hero with more shiitake points **that round** wins the round; a points tie is a drawn round (it still banks the points). Round wins are shown on an overlay after each round, then cars, hearts, pickups and turtles reset. The match ends at 2 round wins (so it can finish 2–0 after two rounds) or after round 3.
+- **Goal:** drive through the lane grid to touch one of the **3 classic green warp-pipe exits** — all on the top underground row (left, middle and right, each at a dead end). Touching a pipe instantly wins that round and pops your car out onto the summit. There is no jumping and no attack: just driving, collecting and dodging. P1 starts bottom-centre facing right, P2 beside them facing left.
+- **Pickups:** **22 stationary shiitake** are scattered through the tunnels. Each is **+10 points** to the collector and resets every round. Escaping scores no extra points; points are the tiebreaker, not the main win condition.
+- **Driving:** cars stay in the tunnels and drive centre-to-centre through the maze. At an open junction press a new direction to turn: a fresh tap is buffered (even if you let go of it while still holding forward) and takes priority over held keys until it turns or expires; once the turn executes, held keys steer again. Press the opposite direction mid-lane to reverse; letting go of the keys lets the car roll straight to the next wall. Pausing, losing window focus and round resets clear any pending tap. Cars move at 190 px/s, turtles at 156 px/s.
+- **Turtles:** three turtle karts chase the nearest car through the maze passages. If a turtle stays right on your car for **1.2 seconds** continuously (a `!` bubble and red bar fill as a warning), you lose **1 heart**, recoil visually and get 0.9 s of blinking invulnerability. Drive away before the bar fills to reset it. After landing a hit, that turtle **WAITs for 3 seconds** (dizzy stars) and cannot chase or hurt anyone, then resumes its hunt; each turtle has its own timer.
+- **Hearts:** each hero has **5 hearts per round**. At 0 you are **OUT OF THE RACE** for that round (wrecked car with smoke and flames, cannot move, collect or exit) until the next round resets hearts to 5. A round does not end just because one car is out.
+- **Best of three:** each round ends the moment someone escapes. If the round timer reaches 0 with no escape (or both cars are wrecked), the hero with more shiitake points **that round** wins the round; a points tie is a drawn round (it still banks the points). Round wins are shown on an overlay after each round, then cars, hearts, all 22 pickups and turtles reset. The match ends at 2 round wins (so it can finish 2–0 after two rounds) or after round 3.
 - **Overall winner:** more round wins; if round wins are level, more total shiitake points across the match; otherwise a draw. Because escape is what wins rounds, **the winner can have fewer total points** — e.g. 2 escapes with 0 pickups beat 60+ shiitake points. The results screen still shows both heroes' total points, with a reason like `Best of 3: Mario wins 2–0 (0–60 pts)` and a `ROUND COMPLETE · NORMAL` kicker (no round length or season).
 
 ### Difficulty (Gold Mountain)
@@ -149,19 +149,17 @@ Difficulty changes **only the round time limit** — turtles, hearts, points and
 
 | Side | Keys | Action |
 | --- | --- | --- |
-| Left side (P1) | `A` / `D` | Drive |
-| Left side (P1) | `W` | Hop |
-| Right side (P2) | `←` / `→` | Drive |
-| Right side (P2) | `↑` | Hop |
+| Left side (P1) | `W` `A` `S` `D` | Drive (up / left / down / right) |
+| Right side (P2) | `←` `↑` `↓` `→` | Drive (left / up / down / right) |
 
-There is no attack key; Hop is edge-triggered (holding it does not auto-hop), so no numpad is needed for Gold Mountain. P1 starts facing right and P2 facing left.
+There is no jump or attack key, so no numpad is needed for Gold Mountain. The intro banner reminds players: `P1 W A S D DRIVE` / `P2 ARROW KEYS DRIVE`.
 
 ## Art and audio
 
 - Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times with a hero-coloured facing chevron near their feet in Brawl and Little Houses.
-- Gold Mountain cars are cut from photos of real toy cars in `assets/cars/` (`public/sprites/cars/`: Mario blue/red race car, Luigi black wing car, Peach blue Beetle, Daisy grey checker racer), mirrored to face right and drawn ~134–148 px wide; clean blocky hero drivers are overlaid in each cockpit.
+- Gold Mountain cars are procedural blocky pixel-art sprites with **three views each** — side (80×38, flipped for left), rear (48×46, driving up) and front (48×46, driving down) — with each hero's driver built into every view (Mario blue/red racer with cyan cap, Luigi black wing car with orange cap, Peach blue Beetle with blonde hair and crown, Daisy grey checker racer with brown bob). They are inspired by the toy-car photos in `assets/cars/`; the photo cutouts in `public/sprites/cars/` are kept as reference only and are not loaded during gameplay. Turtle karts also have three views with their drivers.
 - Enemies (including Boo, the Bob-omb, shiitake, the red mushroom and turtle karts), the Little Houses town, Gold Mountain's mountain/tunnel cross-section, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
-- Sound effects are synthesized in the browser (Web Audio) for all three games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks/doors/fanfares/wipes, Gold Mountain engines/hops/alarms/warps; there are no audio files. If audio is unavailable, the games still run silently.
+- Sound effects are synthesized in the browser (Web Audio) for all three games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks/doors/fanfares/wipes, Gold Mountain engines/turn blips/alarms/warps; there are no audio files. If audio is unavailable, the games still run silently.
 
 ## What is in the repo
 
@@ -174,8 +172,8 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | `src/ui/style.css` | Blocky lobby, HUD, pause and results styling |
 | `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, art (`art.ts`, `hero-art.ts`), SFX, unit tests |
 | `src/games/little-houses/` | Little Houses: town/swat/round rules, Phaser scene, procedural art, SFX, unit tests |
-| `src/games/gold-mountain/` | Gold Mountain: car physics/maze/turtle/best-of-three rules, Phaser scene, procedural mountain art, SFX, unit tests |
-| `public/sprites/` | Player sprites (`mario.png`, `luigi.png`) + `cars/` (Gold Mountain car sprites) and their READMEs |
+| `src/games/gold-mountain/` | Gold Mountain: 8×6 maze/lane-driving/turtle/best-of-three rules, Phaser scene, procedural 3-view car & mountain art, SFX, unit tests |
+| `public/sprites/` | Player sprites (`mario.png`, `luigi.png`) + `cars/` (Gold Mountain reference cutouts, not loaded in gameplay) and their READMEs |
 | `assets/` | Source photos (`mario.jpg`, `luigi.jpg`, `cars/*.jpg`) and sprite-processing scripts (`processed/`, `cars/processed/`) |
 | `docs/ENGINE_CONTRACT.md` | Contract between engine shell and minigames |
 | `docs/PLATFORMER.md` | Gameplay internals for Block Bros. Brawl |
@@ -183,7 +181,7 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | `docs/GOLD_MOUNTAIN.md` | Spec and implementation notes for Gold Mountain |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 258 tests (38 config + 13 registry + 88 Brawl rules + 47 Little Houses rules + 72 Gold Mountain rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 272 tests (38 config + 13 registry + 88 Brawl rules + 47 Little Houses rules + 86 Gold Mountain rules).
 
 ## Scripts
 
@@ -211,7 +209,7 @@ Player photos and filenames match character identity; both sprites face right:
 - `assets/mario.jpg`: cyan figure, letter **M** -> `public/sprites/mario.png` (460×768, cutout mirrored horizontally so it faces right; the M is drawn unmirrored)
 - `assets/luigi.jpg`: orange figure, letter **L** -> `public/sprites/luigi.png` (416×768; the photographed blue power glove is removed from the sprite — the source photo still contains it — and the game draws Luigi's glove)
 
-Gold Mountain cars are cut from toy-car photos in `assets/cars/` (`mario.jpg`, `luigi.jpg`, `peach.jpg`, `daisy.jpg`) -> `public/sprites/cars/{mario,luigi,peach,daisy}.png`, mirrored to face right, no drivers baked in (drivers are drawn in-game). `public/sprites/README.md` and `public/sprites/cars/README.md` document sizes, cutout steps, orientation checks and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
+Gold Mountain car sprites in `public/sprites/cars/{mario,luigi,peach,daisy}.png` are photo cutouts from `assets/cars/` (`mario.jpg`, `luigi.jpg`, `peach.jpg`, `daisy.jpg`), mirrored to face right with no drivers baked in. Since the v2 redesign they are **reference/inspiration only** — gameplay uses procedural side/rear/front car sprites — but the assets and their pipeline are kept for reference. `public/sprites/README.md` and `public/sprites/cars/README.md` document sizes, cutout steps, orientation checks and known minor imperfections. To regenerate and verify the sprites (Python 3 with Pillow and numpy):
 
 ```sh
 python3 assets/processed/prepare_sprites.py
@@ -226,9 +224,9 @@ python3 assets/cars/processed/verify_cars.py
 - A full-size desktop keyboard with a numeric keypad is required for P2's action key in Block Bros. Brawl and Little Houses (`Num 0` / `Numpad0`); Gold Mountain needs only the arrow keys and `↑`. Mobile touchscreens are not playable.
 - Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
 - Little Houses: there is no auto-knock — doors only open for houses a player actually knocked, so a zero-knock round uses up the round with no house cleared and no score change. Shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
-- Gold Mountain: cars are drawn 118 px tall and 134–148 px wide, so inside the 104 px tunnels about 13 px of roof is tucked behind the slab above (drivers stay fully visible). Climbing uses the hatch mechanic (a single hop while steering into a hatch); slab ceilings cap normal hops at 60–76 px, so rooms on the same level cannot be jumped across. Three turtle karts are always active and follow waypoint paths plus a short floor pursuit — they never jump and are never harmed (there is no attack key), and a turtle that lands a hit waits 3 s before chasing again. The last round adds ~3.2 s of round-over/match-over banners before results. The boot-failure card shares the other games' untested-in-browser pattern.
+- Gold Mountain: driving is strictly lane-grid (centre-to-centre), with no jump, gravity or free movement — turns use a short fresh-press turn buffer (160 ms) / corner-snap window: a tapped direction takes priority over still-held keys until it executes or expires (even if released while forward is held), then held keys steer toward the next junction; pause, blur and round resets clear pending taps. The opposite direction reverses mid-lane, and releasing the keys lets the car roll straight to the next wall. All 3 exits are on the top underground row (no exit near a start). Three turtle karts are always active and chase cell-by-cell along the maze graph (they cannot be harmed and there is no attack key); a landed hit triggers a 3 s WAIT. Cars are small procedural 3-view sprites (side 80×38, rear/front 48×46) with drivers baked in — the `public/sprites/cars/` photo cutouts are not loaded in gameplay. The side view mirrors when driving left (so Daisy's `106` plate mirrors too). The last round adds ~3.2 s of round-over/match-over banners before results. The boot-failure card shares the other games' untested-in-browser pattern; SFX were not audibly checked in headless QA.
 - Boo Phantoms deliberately fly through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - The page prompts before leaving mid-round, but browser-reserved shortcuts cannot be blocked outright.
 - Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`, `window.__goldMountainDebug`) exist only under `npm run dev`; they are not installed in production builds.
 - If the Phaser vendor chunk itself fails to load once, a page reload may be needed before starting again; a failed game chunk is retried automatically.
-- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest). Gold Mountain's mirrored cars have mirror-imaged decals (e.g. "HOT", "106"), left as photographed.
+- Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest). The reference car cutouts have mirror-imaged decals (e.g. "HOT", "106"); Gold Mountain's side-view cars flip horizontally when driving left, mirroring Daisy's `106` plate.

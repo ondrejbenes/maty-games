@@ -1,5 +1,10 @@
 # Gold Mountain car sprites
 
+> **Reference only (v2):** these four photo cutouts are kept as visual inspiration/reference for the
+> Gold Mountain cars. The game no longer loads `/sprites/cars/*.png`; gameplay uses procedural
+> side/rear/front pixel-art sprites with the visible drivers baked in (`src/games/gold-mountain/art.ts`,
+> three views per hero). The pipeline below still reproduces these reference PNGs.
+
 Game-ready transparent sprites cut out of the four toy-car photos supplied for **Gold Mountain**.
 Each sprite is a real photographed toy car (not clipart, not redrawn), horizontally mirrored so the
 canonical sprite faces **right** (nose/windshield on the viewer-right, rear/wing on the viewer-left),
