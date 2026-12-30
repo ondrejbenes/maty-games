@@ -3,6 +3,8 @@ import { PLAYER_IDS, PLAYERS } from '../../engine/config';
 import type { PlayerId } from '../../engine/types';
 import {
   ATTACK_BANNER_TITLE,
+  ATTACK_RADIUS,
+  ATTACK_SWING_MS,
   COLLECT_MS,
   COLLECT_RADIUS,
   COL_X,
@@ -35,6 +37,7 @@ import {
   SIDE_KEY_CODES,
   SPAWNS,
   TOTAL_ROUNDS,
+  WHIFF_FLOATER,
   applyAttackPenalty,
   applyCollect,
   attackBannerSub,
@@ -51,11 +54,13 @@ import {
   initialHud,
   initialScores,
   introTitle,
+  isActiveMushroomState,
   knockEndsEarly,
   knockStatusText,
   knockTimeoutTransition,
   moveVector,
   moveWithCollision,
+  mushroomsInAttackRange,
   nearestDoorHouse,
   nextFacing,
   nextRound,
@@ -79,6 +84,7 @@ import {
   validateHouseGrid,
   waitLabel,
   winnerByPoints,
+  type AttackTarget,
   type CollectMushroom,
   type CollectPlayer,
   type KnockTracker,
@@ -464,32 +470,143 @@ describe('knocking rules', () => {
       expect(resolveAction('knock', null, house.doorX, house.doorY, [])).toEqual({ kind: 'knock', houseNumber: house.number });
       expect(resolveAction('knock', null, house.doorX + 10, house.doorY - 8, [])).toEqual({ kind: 'knock', houseNumber: house.number });
     }
-    expect(resolveAction('knock', null, getHouse(1)!.doorX, getHouse(1)!.doorY, [1])).toEqual({ kind: 'attack', reason: 'house-open' });
+    // An opened house is no longer a door: no mushroom in reach -> harmless whiff.
+    expect(resolveAction('knock', null, getHouse(1)!.doorX, getHouse(1)!.doorY, [1])).toEqual({ kind: 'whiff' });
   });
 
-  it('resolveAction counts attacking in every invalid situation (no-door, opened house, second press, wrong phase)', () => {
-    const h1 = getHouse(1)!;
-    const h2 = getHouse(2)!;
-    expect(resolveAction('knock', null, 640, 362, [])).toEqual({ kind: 'attack', reason: 'no-door' });
-    expect(resolveAction('knock', null, h1.doorX + KNOCK_RADIUS + 1, h1.doorY, [])).toEqual({ kind: 'attack', reason: 'no-door' });
-    expect(resolveAction('knock', null, h1.doorX, h1.doorY, [1])).toEqual({ kind: 'attack', reason: 'house-open' });
-    expect(resolveAction('knock', 1, h2.doorX, h2.doorY, [1])).toEqual({ kind: 'attack', reason: 'already-knocked' });
-    expect(resolveAction('knock', 1, h1.doorX, h1.doorY, [1])).toEqual({ kind: 'attack', reason: 'already-knocked' });
-    for (const phase of ['intro', 'collect', 'noKnock', 'roundEnd'] as const) {
-      expect(resolveAction(phase, null, h1.doorX, h1.doorY, [])).toEqual({ kind: 'attack', reason: 'wrong-phase' });
-      expect(resolveAction(phase, null, 640, 362, [])).toEqual({ kind: 'attack', reason: 'wrong-phase' });
+  it('knocking takes precedence over any nearby mushroom (safe knock, never a penalty)', () => {
+    for (const house of HOUSES) {
+      const near: AttackTarget[] = [
+        { id: 1, x: house.doorX + 4, y: house.doorY + 6, state: 'ready', color: 'green' },
+        { id: 2, x: house.doorX - 8, y: house.doorY + 10, state: 'spawning', color: 'red' },
+      ];
+      expect(resolveAction('knock', null, house.doorX, house.doorY, [], near)).toEqual({ kind: 'knock', houseNumber: house.number });
+      // Still inside knock radius with a mushroom in reach -> knock wins.
+      expect(resolveAction('knock', null, house.doorX + KNOCK_RADIUS - 1, house.doorY, [], near).kind).toBe('knock');
     }
+    // Just outside knock radius with a mushroom in attack reach: the swing hits it (attack, not knock).
+    const h2 = getHouse(2)!;
+    const x = h2.doorX + KNOCK_RADIUS + 2;
+    const m: AttackTarget = { id: 7, x: x + 10, y: h2.doorY, state: 'ready' };
+    const out = resolveAction('knock', null, x, h2.doorY, [], [m]);
+    expect(out.kind).toBe('attack');
+    if (out.kind === 'attack') expect(out.hits.map((h) => h.id)).toEqual([7]);
   });
 
-  it('never treats an attack as a valid knock and keeps knock/attack feedback copy clear', () => {
+  it('swings harmlessly (whiff) when no active mushroom is in reach, in every non-knock situation', () => {
+    const h1 = getHouse(1)!;
     const h3 = getHouse(3)!;
-    expect(resolveAction('collect', null, h3.doorX, h3.doorY, []).kind).toBe('attack');
+    // knock phase: away from any door, at an opened house, outside the radius, or after already knocking
+    expect(resolveAction('knock', null, 640, 362, [], [])).toEqual({ kind: 'whiff' });
+    expect(resolveAction('knock', null, h1.doorX + KNOCK_RADIUS + 1, h1.doorY, [], [])).toEqual({ kind: 'whiff' });
+    expect(resolveAction('knock', null, h1.doorX, h1.doorY, [1], [])).toEqual({ kind: 'whiff' });
+    expect(resolveAction('knock', 1, h3.doorX, h3.doorY, [1], [])).toEqual({ kind: 'whiff' });
+    expect(resolveAction('knock', 1, 640, 362, [], [])).toEqual({ kind: 'whiff' });
+    // non-knock phases, even standing right at a closed door, with no mushroom nearby
+    for (const phase of ['intro', 'collect', 'noKnock', 'roundEnd'] as const) {
+      expect(resolveAction(phase, null, h1.doorX, h1.doorY, [], [])).toEqual({ kind: 'whiff' });
+      expect(resolveAction(phase, null, 640, 362, [], [])).toEqual({ kind: 'whiff' });
+    }
+    // empty-air swing while a far-away mushroom exists elsewhere (outside ATTACK_RADIUS)
+    const far: AttackTarget[] = [{ id: 1, x: 640 + ATTACK_RADIUS + 1, y: 362, state: 'ready' }];
+    expect(resolveAction('collect', null, 640, 362, [], far)).toEqual({ kind: 'whiff' });
+  });
+
+  it('ATTACK_RADIUS >= COLLECT_RADIUS; mushroomsInAttackRange counts only active mushrooms inside the exact radius', () => {
+    expect(ATTACK_RADIUS).toBe(60);
+    expect(ATTACK_RADIUS).toBeGreaterThanOrEqual(COLLECT_RADIUS);
+    expect(ATTACK_SWING_MS).toBe(420);
+    const at = (id: number, dx: number, dy: number, state: AttackTarget['state'] = 'ready'): AttackTarget => ({ id, x: 200 + dx, y: 200 + dy, state });
+    // exact boundary is inclusive; just outside is excluded
+    expect(mushroomsInAttackRange(200, 200, [at(1, ATTACK_RADIUS, 0)]).map((m) => m.id)).toEqual([1]);
+    expect(mushroomsInAttackRange(200, 200, [at(1, ATTACK_RADIUS + 0.01, 0)])).toEqual([]);
+    expect(mushroomsInAttackRange(200, 200, [at(1, -ATTACK_RADIUS, 0)]).map((m) => m.id)).toEqual([1]);
+    // 3-4-5 diagonal at exactly 60 px (36, 48) counts; 0.05 px further does not
+    expect(mushroomsInAttackRange(200, 200, [at(1, 36, 48)]).map((m) => m.id)).toEqual([1]);
+    expect(mushroomsInAttackRange(200, 200, [at(1, 36.03, 48.04)])).toEqual([]);
+    // active states count, collected/gone are ignored
+    const states: AttackTarget['state'][] = ['spawning', 'ready', 'collecting', 'collected', 'gone'];
+    const all = states.map((state, i) => at(i + 1, 10, i * 2, state));
+    expect(mushroomsInAttackRange(200, 200, all).map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(isActiveMushroomState('spawning')).toBe(true);
+    expect(isActiveMushroomState('ready')).toBe(true);
+    expect(isActiveMushroomState('collecting')).toBe(true);
+    expect(isActiveMushroomState('collected')).toBe(false);
+    expect(isActiveMushroomState('gone')).toBe(false);
+    // stable ordering: nearest first, then lower id on ties
+    const mixed = [at(5, 40, 0), at(2, 40, 0), at(3, 15, 0), at(9, 60, 0)];
+    expect(mushroomsInAttackRange(200, 200, mixed).map((m) => m.id)).toEqual([3, 2, 5, 9]);
+    // custom radius override, non-finite inputs, empty list
+    expect(mushroomsInAttackRange(200, 200, [at(1, 25, 0)], 20)).toEqual([]);
+    expect(mushroomsInAttackRange(Number.NaN, 200, [at(1, 0, 0)])).toEqual([]);
+    expect(mushroomsInAttackRange(200, 200, [])).toEqual([]);
+  });
+
+  it('resolveAction attacks (with every hit mushroom) whenever an active mushroom is within ATTACK_RADIUS', () => {
+    const hero = { x: 300, y: 300 };
+    const ready: AttackTarget = { id: 11, x: 300, y: 300 + COLLECT_RADIUS, state: 'ready', color: 'green' };
+    const spawning: AttackTarget = { id: 12, x: 300 + 30, y: 300 + 30, state: 'spawning', color: 'red' };
+    const collecting: AttackTarget = { id: 13, x: 300 - 50, y: 300, state: 'collecting', color: 'green' };
+    const collected: AttackTarget = { id: 14, x: 300 + 5, y: 300, state: 'collected', color: 'green' };
+    const gone: AttackTarget = { id: 15, x: 300 + 6, y: 300, state: 'gone', color: 'red' };
+    const far: AttackTarget = { id: 16, x: 300 + ATTACK_RADIUS + 5, y: 300, state: 'ready', color: 'red' };
+
+    const readyOnly = resolveAction('collect', null, hero.x, hero.y, [], [ready, collected, gone, far]);
+    expect(readyOnly.kind).toBe('attack');
+    if (readyOnly.kind === 'attack') expect(readyOnly.hits.map((h) => h.id)).toEqual([11]);
+
+    // spawning and collecting count too; nearest-first order among all in-range hits
+    const many = resolveAction('collect', null, hero.x, hero.y, [], [collecting, ready, spawning, collected, gone, far]);
+    expect(many.kind).toBe('attack');
+    if (many.kind === 'attack') expect(many.hits.map((h) => h.id)).toEqual([11, 12, 13]);
+
+    // every non-knock context hits the same way when a mushroom is in reach
+    for (const phase of ['intro', 'collect', 'noKnock', 'roundEnd'] as const) {
+      const out = resolveAction(phase, null, hero.x, hero.y, [], [ready]);
+      expect(out.kind).toBe('attack');
+      if (out.kind === 'attack') expect(out.hits.map((h) => h.id)).toEqual([11]);
+    }
+    // knock phase away from doors / at an opened house / second press near own spawned mushrooms
+    const h1 = getHouse(1)!;
+    const opened: AttackTarget = { id: 21, x: h1.doorX + 30, y: h1.doorY + 40, state: 'ready', color: 'red' };
+    const atOpened = resolveAction('knock', null, h1.doorX + 20, h1.doorY + 30, [1], [opened]);
+    expect(atOpened.kind).toBe('attack');
+    if (atOpened.kind === 'attack') expect(atOpened.hits.map((h) => h.id)).toEqual([21]);
+    const secondPress = resolveAction('knock', 1, h1.doorX + 20, h1.doorY + 30, [1], [opened]);
+    expect(secondPress.kind).toBe('attack');
+    if (secondPress.kind === 'attack') expect(secondPress.hits.map((h) => h.id)).toEqual([21]);
+    const roadPress = resolveAction('knock', null, 640, 362, [], [{ id: 30, x: 640 + 55, y: 362, state: 'spawning', color: 'green' }]);
+    expect(roadPress.kind).toBe('attack');
+    if (roadPress.kind === 'attack') expect(roadPress.hits.map((h) => h.id)).toEqual([30]);
+  });
+
+  it('hits are read-only: resolveAction never collects, removes or advances mushrooms', () => {
+    const mushrooms: AttackTarget[] = [
+      { id: 1, x: 500, y: 500, state: 'ready', color: 'green' },
+      { id: 2, x: 510, y: 500, state: 'collecting', color: 'red' },
+    ];
+    const snapshot = JSON.parse(JSON.stringify(mushrooms)) as AttackTarget[];
+    const out = resolveAction('collect', null, 505, 500, [], mushrooms);
+    expect(out.kind).toBe('attack');
+    if (out.kind === 'attack') expect(out.hits.map((h) => h.id)).toEqual([1, 2]);
+    expect(mushrooms).toEqual(snapshot);
+    // a swing never pays points: the penalty only zeroes the attacker, it never adds any
+    const score = { ...heroMap(0), mario: 30, luigi: 40 };
+    const afterHit = applyAttackPenalty(score, 'mario');
+    expect(afterHit.mario).toBe(0);
+    expect(afterHit.luigi).toBe(40);
+    expect(applyAttackPenalty({ ...heroMap(0), mario: 0, luigi: 40 }, 'mario')).toEqual({ ...heroMap(0), mario: 0, luigi: 40 });
+  });
+
+  it('keeps mushroom-hit and harmless-whiff feedback copy clear', () => {
     expect(ATTACK_BANNER_TITLE).toBe('NO ATTACKING!');
-    expect(attackBannerSub('Mario', 'no-door')).toContain('POINTS WIPED!');
-    expect(attackBannerSub('Mario', 'no-door')).toContain('MARIO');
-    expect(attackBannerSub('Bowser', 'already-knocked')).toContain('ONE KNOCK PER ROUND');
-    expect(attackBannerSub('Peach', 'house-open')).toContain('HOUSE ALREADY OPEN');
-    expect(attackBannerSub('Luigi', 'wrong-phase')).toContain('KNOCK TIME');
+    expect(attackBannerSub('Mario')).toBe('POINTS WIPED! MARIO · HIT A MUSHROOM!');
+    expect(attackBannerSub('Mario', 1)).toContain('POINTS WIPED!');
+    expect(attackBannerSub('Mario', 1)).toContain('MARIO');
+    expect(attackBannerSub('Bowser', 1)).toContain('HIT A MUSHROOM!');
+    expect(attackBannerSub('Peach', 2)).toBe('POINTS WIPED! PEACH · HIT 2 MUSHROOMS!');
+    expect(attackBannerSub('Luigi', 0)).toContain('HIT A MUSHROOM!');
+    expect(WHIFF_FLOATER).toBe('WHIFF!');
     expect(penaltyFloater(50)).toBe('-50 PTS!');
     expect(penaltyFloater(0)).toBe('0 PTS!');
   });
@@ -840,9 +957,10 @@ describe('input sides & hints', () => {
     expect(KNOCK_PROMPTS).toEqual({ left: 'F: KNOCK!', right: 'Num 0: KNOCK!' });
     expect(INTRO_HINTS.p1).toBe('P1  W A S D + F  KNOCK!');
     expect(INTRO_HINTS.p2).toBe('P2  ARROW KEYS + NUM 0  KNOCK!');
-    expect(INTRO_HINTS.rule1).toContain('KNOCK');
-    expect(INTRO_HINTS.rule2).toContain('0');
-    for (const text of [INTRO_HINTS.p1, INTRO_HINTS.p2, KNOCK_PROMPTS.left, KNOCK_PROMPTS.right]) {
+    expect(INTRO_HINTS.rule1).toBe('F / NUM 0 AT A DOOR = KNOCK');
+    expect(INTRO_HINTS.rule2).toBe('ATTACKING A MUSHROOM = YOUR SCORE 0!');
+    expect(INTRO_HINTS.rule3).toBe('SWINGING AT NOTHING IS HARMLESS!');
+    for (const text of [INTRO_HINTS.p1, INTRO_HINTS.p2, INTRO_HINTS.rule1, INTRO_HINTS.rule2, INTRO_HINTS.rule3, KNOCK_PROMPTS.left, KNOCK_PROMPTS.right]) {
       expect(text).not.toMatch(/[←↑↓→]/);
     }
   });
