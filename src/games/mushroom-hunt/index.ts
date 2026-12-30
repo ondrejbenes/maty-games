@@ -1,6 +1,6 @@
 import type { MatchResult, MinigameContext, MinigameDefinition, MinigameInstance, PlayerId, SeasonId } from '../../engine/types';
 import { initialHud, resolveSeason, VIEW_H, VIEW_W } from './rules';
-import type { MushroomHuntScene, MushroomHuntSnapshot } from './scene';
+import type { MushroomHuntScene, MushroomHuntSnapshot, MushroomHuntSwingResult } from './scene';
 import { Sfx } from './sfx';
 
 export interface MushroomHuntLiveSnapshot extends MushroomHuntSnapshot {
@@ -33,8 +33,13 @@ export interface MushroomHuntDebugApi {
    * knock phase only, house 1..8, hero must not have knocked yet. Returns false when not valid.
    */
   knockHouse(houseNumber: number, byHero?: PlayerId): boolean;
-  /** Applies the real attack penalty (whole cumulative score -> 0) to an active hero, wherever they stand. */
-  attack(hero: PlayerId): boolean;
+  /**
+   * Real action-key swing for an active hero (same path as F / Num 0): `knock` at a valid closed door,
+   * `attack` (score wiped to 0) only when an active mushroom is within ATTACK_RADIUS (60 px) of the hero,
+   * otherwise a harmless `whiff`. Returns null for an inactive/ended/destroyed hero. Use `placePlayer` to
+   * move the hero next to (or away from) a mushroom before calling.
+   */
+  attack(hero: PlayerId): MushroomHuntSwingResult | null;
   /** Overwrite the current phase countdown (clamped to 0..phase length); takes effect on the next frame. */
   setPhaseTimeLeft(ms: number): boolean;
   /** Collects a spawned mushroom through the real collect path (+10 green / +20 red); hero optional. */
@@ -303,7 +308,7 @@ function createMushroomHuntGame(ctx: MinigameContext): MinigameInstance {
       return scene.debugKnockHouse(houseNumber, byHero);
     },
     attack(hero) {
-      if (destroyed || ended || !scene || !ready) return false;
+      if (destroyed || ended || !scene || !ready) return null;
       return scene.debugAttack(hero);
     },
     setPhaseTimeLeft(ms) {
@@ -461,9 +466,9 @@ function createMushroomHuntGame(ctx: MinigameContext): MinigameInstance {
 export const mushroomHuntGame: MinigameDefinition = {
   id: 'mushroom-hunt',
   title: 'Mushroom Hunt',
-  tagline: 'Knock on doors, collect mushrooms and never attack — attacking wipes your points to 0!',
+  tagline: 'Knock on doors, collect mushrooms — attack a mushroom and your points drop to 0!',
   description:
-    'A cozy blocky neighborhood of 8 numbered houses, 4 rounds and no fighting! Each round you get 10 seconds to knock on ONE closed house (stand at its door and press F or Num 0). Out pop 2 or 3 mushrooms into the garden: green mushrooms are worth 10 points and red mushrooms are worth 20 points. Wait 1 second beside a mushroom to collect it during the 20-second collect phase — step away too early and the waiting starts over. Here is the big rule: F / Num 0 is ONLY a knock at a closed door. Press it anywhere else, a second time, at an open house, or during collect time and it counts as an ATTACK — your whole score drops to 0! Score more than your buddy over 4 rounds to win. Every match plays in spring, summer, autumn or winter.',
+    'A cozy blocky neighborhood of 8 numbered houses, 4 rounds and no fighting! Each round you get 10 seconds to knock on ONE closed house (stand at its door and press F or Num 0). Out pop 2 or 3 mushrooms into the garden: green mushrooms are worth 10 points and red mushrooms are worth 20 points. Wait 1 second beside a mushroom to collect it during the 20-second collect phase — step away too early and the wait starts over. The big rule: hitting a mushroom with a swing (F or Num 0) is an attack and wipes your whole score to 0 — only knock at closed doors, never swing at mushrooms! Swinging at empty air is a harmless whiff and costs nothing. Score more than your buddy over 4 rounds to win. Every match plays in spring, summer, autumn or winter.',
   usesRoundLength: false,
   usesDifficulty: false,
   usesSeason: true,

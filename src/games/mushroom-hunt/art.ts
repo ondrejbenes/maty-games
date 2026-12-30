@@ -1,4 +1,5 @@
 import type { PlayerId, SeasonId } from '../../engine/types';
+import { HERO_TEX_H, HERO_TEX_W, drawHeroArt, type HeroArtId } from '../platformer/hero-art';
 import {
   BOULEVARD,
   COL_X,
@@ -13,7 +14,10 @@ import {
   type HouseSpec,
 } from './rules';
 
-/** Texture keys created at runtime; everything in Mushroom Hunt is procedural (no image files loaded). */
+/**
+ * Texture keys: all town/weather/FX art is procedural; the four voxel heroes reuse the platformer's
+ * shared `drawHeroArt`, and Mario/Luigi are the same photo sprites loaded in the scene's `preload()`.
+ */
 export const TEX = {
   bg: (season: SeasonId) => `mh-bg-${season}`,
   house: (season: SeasonId, variant: number) => `mh-house-${season}-${variant % 8}`,
@@ -27,6 +31,7 @@ export const TEX = {
   star: 'mh-star',
   puff: 'mh-puff',
   swat: 'mh-swat',
+  whiff: 'mh-whiff',
   spark: 'mh-spark',
   weather: {
     petal: 'mh-w-petal',
@@ -45,15 +50,6 @@ const INK = '#24121c';
 export const HOUSE_TEX_W = 184;
 export const HOUSE_TEX_H = 150;
 export const HOUSE_VARIANTS = 8;
-/** Displayed hero heights (px): 82 for the five human-sized heroes, 86 for bulky Bowser. */
-export const HERO_DRAW_H: Record<PlayerId, number> = {
-  mario: 82,
-  luigi: 82,
-  peach: 82,
-  daisy: 82,
-  bowser: 86,
-  waluigi: 82,
-};
 export const MUSHROOM_DRAW_SIZE = 46;
 
 function canvasTexture(scene: Phaser.Scene, key: string, w: number, h: number, draw: (g: Ctx) => void): void {
@@ -80,18 +76,6 @@ function oct(g: Ctx, x: number, y: number, w: number, h: number, cut: number, co
   g.fillRect(x, y + c, w, h - c * 2);
 }
 
-function drawMatrix(g: Ctx, rows: readonly string[], palette: Record<string, string>, cell: number, ox = 0, oy = 0): void {
-  g.imageSmoothingEnabled = false;
-  rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x += 1) {
-      const color = palette[row[x]!];
-      if (!color) continue;
-      g.fillStyle = color;
-      g.fillRect(ox + x * cell, oy + y * cell, cell, cell);
-    }
-  });
-}
-
 function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -103,344 +87,37 @@ function seeded(seed: number): () => number {
   };
 }
 
-// ---------------------------------------------------------------- blocky hero sprites (20x32 grid, 4 px cells)
+// ---------------------------------------------------------------- hero sprites (shared with Block Bros. Brawl)
 
-const HERO_CELL = 4;
+/** Voxel heroes drawn with the platformer's shared `drawHeroArt` (Peach, Daisy, Bowser, Waluigi). */
+export const VOXEL_HEROES: readonly HeroArtId[] = ['peach', 'daisy', 'bowser', 'waluigi'];
 
-const MARIO_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  C: '#29c4e8',
-  c: '#1587ad',
-  W: '#ffffff',
-  w: '#eafcff',
-  S: '#ffd0a8',
-  D: '#3a2416',
-  P: '#5b3aa8',
-  p: '#3d2680',
-  B: '#7a4a24',
-  E: '#1b140d',
+/**
+ * Texture key per hero — the exact same art as Block Bros. Brawl: `/sprites/mario.png` and
+ * `/sprites/luigi.png` (loaded in the scene's preload under keys `mario` / `luigi`) and the shared
+ * platformer voxel canvases for Peach, Daisy, Bowser and Waluigi.
+ */
+export const HERO_TEX: Record<PlayerId, string> = {
+  mario: 'mario',
+  luigi: 'luigi',
+  peach: TEX.hero('peach'),
+  daisy: TEX.hero('daisy'),
+  bowser: TEX.hero('bowser'),
+  waluigi: TEX.hero('waluigi'),
 };
 
-const LUIGI_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  C: '#f28a2a',
-  c: '#c26a16',
-  W: '#ffffff',
-  w: '#fff3e0',
-  S: '#ffd6b0',
-  D: '#3a2416',
-  P: '#2f6df0',
-  p: '#1f4bb0',
-  B: '#7a4a24',
-  E: '#1b140d',
+/** Displayed standing height in px for every MH hero (photo and voxel art share one height; width follows aspect). */
+export const HERO_DRAW_H: Record<PlayerId, number> = {
+  mario: 92,
+  luigi: 92,
+  peach: 92,
+  daisy: 92,
+  bowser: 92,
+  waluigi: 92,
 };
 
-const PEACH_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  Y: '#ffd23f',
-  y: '#d9951e',
-  J: '#4fb7ff',
-  H: '#ffd76a',
-  h: '#ffeaa6',
-  S: '#ffd9bd',
-  P: '#ff9db8',
-  L: '#e24a78',
-  E: '#2f7de0',
-  w: '#ffffff',
-  g: '#d5ddf0',
-  D: '#ff7fbe',
-  l: '#ffa8d4',
-  m: '#d95b98',
-  B: '#e84a86',
-};
-
-const DAISY_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  Y: '#ffd23f',
-  y: '#d9951e',
-  W: '#ffffff',
-  t: '#19a6a6',
-  R: '#7a4a24',
-  r: '#a86a34',
-  S: '#ffd9bd',
-  P: '#ff9db8',
-  L: '#e24a78',
-  E: '#2f7de0',
-  w: '#ffffff',
-  g: '#d5ddf0',
-  O: '#ff9a2e',
-  o: '#ffb84d',
-  F: '#ff8a1e',
-  T: '#fff8ec',
-};
-
-const WALUIGI_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  C: '#7a3fc0',
-  c: '#55288e',
-  W: '#ffe066',
-  S: '#f4c79c',
-  s: '#d9a678',
-  P: '#3a2a6a',
-  p: '#281c4c',
-  N: '#ff9aa8',
-  D: '#2a1a12',
-  B: '#6a4326',
-  E: '#1b140d',
-};
-
-const BOWSER_PALETTE: Record<string, string> = {
-  K: '#24121c',
-  H: '#fff0c8',
-  h: '#d9c08a',
-  R: '#e0442a',
-  r: '#a82a1c',
-  O: '#ff9a2e',
-  o: '#d9741a',
-  S: '#ffd9a0',
-  G: '#3ea44a',
-  g: '#2a7a34',
-  W: '#ffffff',
-  Y: '#ffd23f',
-  y: '#d9a020',
-  B: '#2a1a12',
-  E: '#1b140d',
-  T: '#fff8ec',
-};
-
-const MARIO_ROWS: readonly string[] = [
-  '....KKKKKKKKKKKK....',
-  '...KCCCCCCCCCCCCK...',
-  '..KCCWWCCCCCCWWCCK..',
-  '..KCCCWWCCCCWWCCCK..',
-  '..KCCCCWWCCWWCCCCK..',
-  '..KccccccccccccccK..',
-  '..KKSSSKKKKKKSSSKK..',
-  '..KSSSSSSSSSSSSSSK..',
-  '..KSWWESSSSSSWWESK..',
-  '..KSWeESSSSSSWeESK..',
-  '..KSSSSSSSSSSSSSSK..',
-  '..KSSSDDDDDDDDSSSK..',
-  '..KSSDDDDDDDDDDSSK..',
-  '...KSSSSDDDDSSSSK...',
-  '...KSSSSSSSSSSSSK...',
-  '....KKSSSSSSSSKK....',
-  '....KKCCCCCCCCKK....',
-  '..KKCCCCCCCCCCCCKK..',
-  '.KCCCCPCCCCCCPCCCCK.',
-  '.KCCCCPCCCCCCPCCCCK.',
-  '.KCCCCPPPPPPPPCCCCK.',
-  'KwwKCPPPPPPPPPPCKwwK',
-  'KwwKCPPPWWPPPPPCKwwK',
-  '.KKKCPPPPPPPPPPCKKK.',
-  '....KPPPPPPPPPPK....',
-  '....KPPPPPPPPPPK....',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KppppK..KppppK...',
-  '..KBBBBBK..KBBBBBK..',
-  '..KKKKKKK..KKKKKKK..',
-];
-
-const LUIGI_ROWS: readonly string[] = [
-  '....KKKKKKKKKKKK....',
-  '...KCCCCCCCCCCCCK...',
-  '..KCCCCWWCCCCCCCCK..',
-  '..KCCCCWWCCCCCCCCK..',
-  '..KCCCCWWWWWCCCCCK..',
-  '..KccccccccccccccK..',
-  '..KKSSSKKKKKKSSSKK..',
-  '..KSSSSSSSSSSSSSSK..',
-  '..KSWWESSSSSSWWESK..',
-  '..KSWeESSSSSSWeESK..',
-  '..KSSSSSSSSSSSSSSK..',
-  '..KSSSDDDDDDDDSSSK..',
-  '..KSSDDDDDDDDDDSSK..',
-  '...KSSSSDDDDSSSSK...',
-  '...KSSSSSSSSSSSSK...',
-  '....KKSSSSSSSSKK....',
-  '....KKCCCCCCCCKK....',
-  '..KKCCCCCCCCCCCCKK..',
-  '.KCCCCPCCCCCCPCCCCK.',
-  '.KCCCCPCCCCCCPCCCCK.',
-  '.KCCCCPPPPPPPPCCCCK.',
-  'KwwKCPPPPPPPPPPCKwwK',
-  'KwwKCPPPWWPPPPPCKwwK',
-  '.KKKCPPPPPPPPPPCKKK.',
-  '....KPPPPPPPPPPK....',
-  '....KPPPPPPPPPPK....',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KppppK..KppppK...',
-  '..KBBBBBK..KBBBBBK..',
-  '..KKKKKKK..KKKKKKK..',
-];
-
-const PEACH_ROWS: readonly string[] = [
-  '.....K.KKK.K........',
-  '....KYKYKYKYK.......',
-  '....KYYYJYYYK.......',
-  '....KyyyyyyyK.......',
-  '....KKHHHHHHKK......',
-  '..KHHHHHHHHHHHHHHK..',
-  '..KHHhhHHHHHHhhHHK..',
-  '..KHHhHHHHHHHHhHHK..',
-  '..KHHHHHHHHHHHHHHK..',
-  '..KHHSWESSSSWESHHK..',
-  '..KHHSWeSSSSWeSHHK..',
-  '..KHHSPSSSSSSPSHHK..',
-  '..KHHSSSSLLSSSSHHK..',
-  '..KHHSSSSSSSSSSHHK..',
-  '..KHHSSSSSSSSSSHHK..',
-  '...KHHHSSSSSSHHHK...',
-  '....KKHHHSSHHHKK....',
-  '...KDDDDDDDDDDDDK...',
-  '..KDDDlDDYYDDlDDDK..',
-  '.KDDDDlDDJJDDlDDDDK.',
-  'KwwKDDDDDDDDDDDDKwwK',
-  'KwgKDDDDDDDDDDDDKgwK',
-  '.KKKDDDDDDDDDDDDKKK.',
-  '....KDDDDDDDDDDK....',
-  '...KDDDDDDDDDDDDK...',
-  '...KDDlDDDDDDlDDK...',
-  '..KDDDlDDDDDDlDDDK..',
-  '..KDDDDlDDDDlDDDDK..',
-  '.KDDDDDlDDDDlDDDDDK.',
-  '.KllllllllllllllllK.',
-  '..KDDDDDDDDDDDmmDK..',
-  '...KBBBK....KBBBK...',
-];
-
-const DAISY_ROWS: readonly string[] = [
-  '.....K.KKK.K........',
-  '....KYKYKYKYK.......',
-  '....KYYWtWYYK.......',
-  '....KyyyyyyyK.......',
-  '....KKRRRRRRKK......',
-  '..KRRRRRRRRRRRRRRK..',
-  '..KRRRrRRRRRRrRRRK..',
-  '..KRRrRRRRRRRRrRRK..',
-  '..KRRRRRRRRRRRRRRK..',
-  '..KRRSWESSSSWESRRK..',
-  '..KRRSWeSSSSWeSRRK..',
-  '..KRRSPSSSSSSPSRRK..',
-  '..KRRSSSSLLSSSSRRK..',
-  '..KRRSSSSSSSSSSRRK..',
-  '...KRRRSSSSSSRRRK...',
-  '....KKRRRSSRRRKK....',
-  '...KOOOOOOOOOOOK....',
-  '..KOOOoOOOOOOoOOOK..',
-  '.KOOOOoOOOOOOoOOOOK.',
-  'KwwKOOOOOOOOOOOOwwK.',
-  'KwgKOOOOOOOOOOOOgwK.',
-  '.KKKOOOOOTOOOOOOKKK.',
-  '....KOOOOTTTTOOOK...',
-  '...KOOOOTTYTTOOOOK..',
-  '...KOOOOTTTTOOOOOK..',
-  '..KOOOOOOTOOOOOOOOK.',
-  '..KOOOOOOOOOOOOOOOK.',
-  '.KOOOOOOOOOOOOOOOOOK',
-  '.KTTTTTTTTTTTTTTTTTK',
-  '...KSSSK....KSSSK...',
-  '...KFFFK....KFFFK...',
-  '...KfffK....KfffK...',
-];
-
-const WALUIGI_ROWS: readonly string[] = [
-  '....KKKKKKKKKKKK....',
-  '...KCCCCCCCCCCCCK...',
-  '..KCCCCWWWWWWCCCCK..',
-  '..KCCCCWWCCCCCCCCK..',
-  '..KCCCCWWCCCCCCCCK..',
-  '..KccccccccccccccK..',
-  '..KKSSSKKKKKKSSSKK..',
-  '..KSSSSSSSSSSSSSSK..',
-  '..KSWWESSSSSSWWESK..',
-  '..KSWeESSSSSSWeESK..',
-  '..KSSSSSSSPPSSSSSK..',
-  '..KSSSSSSSPPSSSSSK..',
-  '..KSSDDSSSSSSDDSSK..',
-  '...KSSSDDDDDDSSSK...',
-  '....KSSSSSSSSSSK....',
-  '.....KKSSSSSSKK.....',
-  '....KKCCCCCCCCKK....',
-  '...KCCCCCCCCCCCCK...',
-  '..KCCPCCCCCCCCPCCK..',
-  '..KCCPCCCCCCCCPCCK..',
-  'KCCCCPPPPPPPPPPCCCCK',
-  'KwwKCPPPPPPPPPPCKwwK',
-  'KwwKCPPPWWPPPPPCKwwK',
-  '.KKKCPPPPPPPPPPCKKK.',
-  '....KPPPPPPPPPPK....',
-  '....KPPPPPPPPPPK....',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KPPPPK..KPPPPK...',
-  '...KppppK..KppppK...',
-  '..KBBBBBK..KBBBBBK..',
-  '..KKKKKKK..KKKKKKK..',
-];
-
-const BOWSER_ROWS: readonly string[] = [
-  '..KHHK...KKKKKK...KHHK..',
-  '..KHHK..KRRRRRRK..KHHK..',
-  '..KhHK..KRRRRRRK..KHHK..',
-  '..KhHKKKRRrRRrRRKKKHhK..',
-  '..KhHKRRRRRRRRRRRRKHHK..',
-  '..KKKKORRRRRRRRRROKKKK..',
-  '...KOOOOKKRRRRKKOOOOK...',
-  '..KOOOOOODDDDDDOOOOOOK..',
-  '..KOOOWWEOOOOOOWWEOOOK..',
-  '..KOOOWEEOOOOOOWEEOOOK..',
-  '..KOOOOKKKKKKKKKKOOOOK..',
-  '..KooSSSSSSSSSSSSSSooK..',
-  '..KooSSSTTTTTTTTTSSooK..',
-  '...KoSSSSSSSSSSSSSSoK...',
-  '....KKSSSSSSSSSSSSKK....',
-  '..KKKKGGGGGGGGGGGGKKKK..',
-  '.KGGGGGGWWGGGGWWGGGGGGK.',
-  'KGGgGGGGWWGGGGWWGGGGgGGK',
-  'KGGgGGGGGGGGGGGGGGGGgGGK',
-  'KGGgGOOOOOOOOOOOOOOGgGGK',
-  'KGGgOOWKOOOOOOOOWKOOgGGK',
-  'KGGgOOOKOYYYYYYOKOOOgGGK',
-  'KGGgOOOOKYYYYYYKOOOOgGGK',
-  '.KGgOOOOOKYYYYKOOOOOgGK.',
-  '..KooOOOOOYYYYOOOOOooK..',
-  '..KooOOOOOYYYYOOOOOooK..',
-  '...KKooOOOKYYKOOOooKK...',
-  '....KKKKKOKYYKOKKKKK....',
-  '...KOOOOOKYYYYKOOOOOK...',
-  '...KoooKKKYYYYKKKoooK...',
-  '..KBBBBK.KKKKKK.KBBBBK..',
-  '..KWWWWK........KWWWWK..',
-];
-
-interface HeroArtSpec {
-  rows: readonly string[];
-  palette: Record<string, string>;
-  widthPx: number;
-}
-
-const HERO_ART: Record<PlayerId, HeroArtSpec> = {
-  mario: { rows: MARIO_ROWS, palette: MARIO_PALETTE, widthPx: 20 * HERO_CELL },
-  luigi: { rows: LUIGI_ROWS, palette: LUIGI_PALETTE, widthPx: 20 * HERO_CELL },
-  peach: { rows: PEACH_ROWS, palette: PEACH_PALETTE, widthPx: 20 * HERO_CELL },
-  daisy: { rows: DAISY_ROWS, palette: DAISY_PALETTE, widthPx: 20 * HERO_CELL },
-  waluigi: { rows: WALUIGI_ROWS, palette: WALUIGI_PALETTE, widthPx: 20 * HERO_CELL },
-  bowser: { rows: BOWSER_ROWS, palette: BOWSER_PALETTE, widthPx: 24 * HERO_CELL },
-};
-
-/** Canvas width of a hero texture (80 px for the 20-wide grids, 96 px for Bowser's 24-wide grid). */
-export function heroTexWidth(id: PlayerId): number {
-  return HERO_ART[id].widthPx;
-}
-
-export function heroTexHeight(): number {
-  return 32 * HERO_CELL;
-}
+/** Native pixel size of the shared voxel hero canvases (photo sprites keep their own PNG dimensions). */
+export const VOXEL_HERO_TEX = { w: HERO_TEX_W, h: HERO_TEX_H } as const;
 
 // ---------------------------------------------------------------- seasonal town backdrop
 
@@ -1272,21 +949,25 @@ function drawPuff(g: Ctx): void {
   px(g, 10, 22, 12, 4, '#d8d8e0');
 }
 
-function drawSwat(g: Ctx): void {
-  // 96x64 angry swat arc (red + white blocks), drawn facing right; flipped for the left.
-  const arc: [number, number, number, number][] = [
-    [52, 6, 18, 8],
-    [66, 12, 16, 8],
-    [76, 22, 12, 8],
-    [82, 32, 10, 8],
-    [76, 42, 12, 8],
-    [66, 50, 16, 8],
-    [52, 56, 18, 8],
-  ];
-  for (const [x, y, w, h] of arc) px(g, x - 3, y - 3, w + 6, h + 6, '#24121c');
-  for (const [x, y, w, h] of arc) px(g, x, y, w, h, '#ff5a4a');
-  for (const [x, y, w, h] of arc) px(g, x + 2, y + Math.floor(h / 2) - 1, w - 6, 3, '#ffd9c8');
-  // impact X block at the tip
+const SWAT_ARC: readonly [number, number, number, number][] = [
+  [52, 6, 18, 8],
+  [66, 12, 16, 8],
+  [76, 22, 12, 8],
+  [82, 32, 10, 8],
+  [76, 42, 12, 8],
+  [66, 50, 16, 8],
+  [52, 56, 18, 8],
+];
+
+/** 96x64 swat arc drawn facing right (flipped for the left): red = mushroom-hit penalty, pale blue = harmless whiff. */
+function drawSwat(g: Ctx, kind: 'hit' | 'whiff'): void {
+  const main = kind === 'hit' ? '#ff5a4a' : '#bfe6ff';
+  const shine = kind === 'hit' ? '#ffd9c8' : '#ffffff';
+  for (const [x, y, w, h] of SWAT_ARC) px(g, x - 3, y - 3, w + 6, h + 6, '#24121c');
+  for (const [x, y, w, h] of SWAT_ARC) px(g, x, y, w, h, main);
+  for (const [x, y, w, h] of SWAT_ARC) px(g, x + 2, y + Math.floor(h / 2) - 1, w - 6, 3, shine);
+  if (kind === 'whiff') return;
+  // impact X block at the tip (hit only)
   px(g, 30, 22, 8, 8, '#ffffff');
   px(g, 46, 22, 8, 8, '#ffffff');
   px(g, 38, 30, 8, 8, '#ffffff');
@@ -1371,15 +1052,16 @@ export function buildTextures(scene: Phaser.Scene, season: SeasonId): void {
   canvasTexture(scene, TEX.px, 8, 8, (g) => px(g, 0, 0, 8, 8, '#ffffff'));
   canvasTexture(scene, TEX.shadow, 60, 22, drawShadow);
   canvasTexture(scene, TEX.cue, 18, 15, drawCue);
-  for (const id of Object.keys(HERO_ART) as PlayerId[]) {
-    const spec = HERO_ART[id];
-    canvasTexture(scene, TEX.hero(id), spec.widthPx, heroTexHeight(), (g) => drawMatrix(g, spec.rows, spec.palette, HERO_CELL));
+  // Shared platformer voxel heroes (exact same pixels as Block Bros. Brawl); Mario/Luigi are preloaded PNGs.
+  for (const id of VOXEL_HEROES) {
+    canvasTexture(scene, TEX.hero(id), HERO_TEX_W, HERO_TEX_H, (g) => drawHeroArt(g, id));
   }
   canvasTexture(scene, TEX.mushroom('green'), 64, 64, (g) => drawMushroom(g, 'green'));
   canvasTexture(scene, TEX.mushroom('red'), 64, 64, (g) => drawMushroom(g, 'red'));
   canvasTexture(scene, TEX.star, 16, 16, drawStar);
   canvasTexture(scene, TEX.puff, 32, 32, drawPuff);
-  canvasTexture(scene, TEX.swat, 96, 64, drawSwat);
+  canvasTexture(scene, TEX.swat, 96, 64, (g) => drawSwat(g, 'hit'));
+  canvasTexture(scene, TEX.whiff, 96, 64, (g) => drawSwat(g, 'whiff'));
   canvasTexture(scene, TEX.spark, 8, 8, drawSpark);
   canvasTexture(scene, TEX.weather.petal, 10, 8, drawPetal);
   canvasTexture(scene, TEX.weather.rain, 4, 10, drawRainStreak);

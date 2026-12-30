@@ -326,10 +326,16 @@ export const MUSHROOM_WAIT_MS = 1000;
 export const MUSHROOM_SPAWN_MS = 320;
 /** How long a knocked house wobbles / a hero hops after knocking. */
 export const KNOCK_HOP_MS = 260;
-/** How long the attack swat / red flash lasts. */
+/** How long the attack / whiff swing animation lasts (and the red penalty flash when it hits). */
 export const ATTACK_SWING_MS = 420;
 /** Radius around a mushroom in which a hero can collect it. */
 export const COLLECT_RADIUS = 40;
+/**
+ * Attack reach: an action-key swing only counts as an attack (score wipe) when at least one active
+ * mushroom is within this centre-to-centre distance of the hero. Kept >= COLLECT_RADIUS so a hero who can
+ * collect a mushroom can also hit it by swinging.
+ */
+export const ATTACK_RADIUS = 60;
 export const MUSHROOM_RADIUS = 17;
 export const GREEN_POINTS = 10;
 export const RED_POINTS = 20;
@@ -559,21 +565,55 @@ export function promptHouse(
   return nearestDoorHouse(x, y, opened, false, radius);
 }
 
-export type AttackReason = 'wrong-phase' | 'already-knocked' | 'house-open' | 'no-door';
+/** Anything with a ground position and a mushroom state (runtime mushrooms, snapshot rows, test stubs). */
+export interface AttackTarget {
+  id: number;
+  x: number;
+  y: number;
+  state: MushroomState;
+  color?: MushroomColor;
+}
 
-export const ATTACK_REASON_TEXT: Record<AttackReason, string> = {
-  'wrong-phase': 'action is only a knock during knock time',
-  'already-knocked': 'you already knocked this round',
-  'house-open': 'that house is already open',
-  'no-door': 'not at a closed door',
-};
+/** Mushrooms that can still be hit by a swing: popped in, waiting, or being collected. */
+export function isActiveMushroomState(state: MushroomState): boolean {
+  return state === 'spawning' || state === 'ready' || state === 'collecting';
+}
 
-export type ActionOutcome = { kind: 'knock'; houseNumber: number } | { kind: 'attack'; reason: AttackReason };
+/**
+ * Active mushrooms within `radius` (default ATTACK_RADIUS = 60 px, centre to centre) of (x, y), nearest
+ * first (ties -> lower id). Collected / gone mushrooms are ignored; spawning, ready and collecting count.
+ */
+export function mushroomsInAttackRange<T extends AttackTarget>(
+  x: number,
+  y: number,
+  mushrooms: readonly T[],
+  radius: number = ATTACK_RADIUS,
+): T[] {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+  const limit = Number.isFinite(radius) ? Math.max(0, radius) : 0;
+  const hits: { target: T; dist: number }[] = [];
+  for (const target of mushrooms) {
+    if (!isActiveMushroomState(target.state)) continue;
+    if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) continue;
+    const dist = Math.hypot(target.x - x, target.y - y);
+    if (dist <= limit + 1e-9) hits.push({ target, dist });
+  }
+  hits.sort((a, b) => (Math.abs(a.dist - b.dist) > 1e-9 ? a.dist - b.dist : a.target.id - b.target.id));
+  return hits.map((h) => h.target);
+}
+
+export type ActionOutcome =
+  | { kind: 'knock'; houseNumber: number }
+  | { kind: 'attack'; hits: AttackTarget[] }
+  | { kind: 'whiff' };
 
 /**
  * What the action key does for a hero standing at (x, y):
- * a safe knock ONLY during knock phase, near a closed house's door, and only if that hero has not knocked
- * yet. Every other press — wrong phase, second press, open house, away from any door — is an attack.
+ * - a safe KNOCK when it is knock phase, the hero has not knocked yet and a closed house's door is within
+ *   `knockRadius` (knock always wins, even if a mushroom is also in reach — never a penalty);
+ * - otherwise a swing: an ATTACK (penalty) only when at least one active mushroom (spawning / ready /
+ *   collecting) is within `attackRadius` of the hero — `hits` lists every one in reach;
+ * - otherwise a harmless WHIFF (no penalty, no score change, no mushroom touched).
  */
 export function resolveAction(
   phase: Phase,
@@ -581,20 +621,25 @@ export function resolveAction(
   x: number,
   y: number,
   opened: ReadonlySet<number> | readonly number[],
-  radius: number = KNOCK_RADIUS,
+  mushrooms: readonly AttackTarget[] = [],
+  attackRadius: number = ATTACK_RADIUS,
+  knockRadius: number = KNOCK_RADIUS,
 ): ActionOutcome {
-  if (phase !== 'knock') return { kind: 'attack', reason: 'wrong-phase' };
-  if (knockedHouse !== null) return { kind: 'attack', reason: 'already-knocked' };
-  const closed = nearestDoorHouse(x, y, opened, false, radius);
-  if (closed) return { kind: 'knock', houseNumber: closed.number };
-  if (nearestDoorHouse(x, y, opened, true, radius)) return { kind: 'attack', reason: 'house-open' };
-  return { kind: 'attack', reason: 'no-door' };
+  if (phase === 'knock' && knockedHouse === null) {
+    const closed = nearestDoorHouse(x, y, opened, false, knockRadius);
+    if (closed) return { kind: 'knock', houseNumber: closed.number };
+  }
+  const hits = mushroomsInAttackRange(x, y, mushrooms, attackRadius);
+  if (hits.length > 0) return { kind: 'attack', hits: hits.map((m) => ({ id: m.id, x: m.x, y: m.y, state: m.state, color: m.color })) };
+  return { kind: 'whiff' };
 }
 
 export const ATTACK_BANNER_TITLE = 'NO ATTACKING!';
+export const WHIFF_FLOATER = 'WHIFF!';
 
-export function attackBannerSub(heroName: string, reason: AttackReason): string {
-  return `POINTS WIPED! ${heroName.toUpperCase()} · ${reason === 'wrong-phase' ? 'KNOCK ONLY IN KNOCK TIME' : reason === 'already-knocked' ? 'ONE KNOCK PER ROUND' : reason === 'house-open' ? 'HOUSE ALREADY OPEN' : 'NOT AT A DOOR'}`;
+export function attackBannerSub(heroName: string, hitCount = 1): string {
+  const n = Math.max(1, Math.floor(Number.isFinite(hitCount) ? hitCount : 1));
+  return `POINTS WIPED! ${heroName.toUpperCase()} · HIT ${n === 1 ? 'A MUSHROOM' : `${n} MUSHROOMS`}!`;
 }
 
 export function penaltyFloater(lostPoints: number): string {
@@ -829,7 +874,7 @@ export function collectProgress(progressMs: number, waitMs: number = MUSHROOM_WA
 
 /** Mushrooms still on the ground / waiting to be collected (spawning, ready or collecting). */
 export function remainingMushrooms(mushrooms: readonly { state: MushroomState }[]): number {
-  return mushrooms.filter((m) => m.state === 'spawning' || m.state === 'ready' || m.state === 'collecting').length;
+  return mushrooms.filter((m) => isActiveMushroomState(m.state)).length;
 }
 
 /** Why the collect phase should end right now, or null while it should keep running (all collected wins ties). */
@@ -895,7 +940,8 @@ export const INTRO_HINTS = {
   p1: 'P1  W A S D + F  KNOCK!',
   p2: 'P2  ARROW KEYS + NUM 0  KNOCK!',
   rule1: 'F / NUM 0 AT A DOOR = KNOCK',
-  rule2: 'ANYWHERE ELSE = ATTACK! YOUR SCORE = 0!',
+  rule2: 'ATTACKING A MUSHROOM = YOUR SCORE 0!',
+  rule3: 'SWINGING AT NOTHING IS HARMLESS!',
 } as const;
 
 export function sideInput(held: { has(code: string): boolean }, side: ControlSide): SideInput {

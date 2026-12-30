@@ -2,10 +2,11 @@ import Phaser from 'phaser';
 import type { ControlSide, HudState, MatchResult, PlayerId, Scores, SeasonId } from '../../engine/types';
 import { PLAYERS, getActiveHeroes, getSides } from '../../engine/config';
 import { makeResult } from '../../engine/result';
-import { HERO_DRAW_H, MUSHROOM_DRAW_SIZE, TEX, buildTextures } from './art';
+import { HERO_DRAW_H, HERO_TEX, MUSHROOM_DRAW_SIZE, TEX, buildTextures } from './art';
 import type { Sfx } from './sfx';
 import {
   ATTACK_BANNER_TITLE,
+  ATTACK_RADIUS,
   ATTACK_SWING_MS,
   COLLECT_MS,
   FINISH_REASON,
@@ -34,6 +35,7 @@ import {
   TOTAL_ROUNDS,
   VIEW_H,
   VIEW_W,
+  WHIFF_FLOATER,
   applyAttackPenalty,
   applyCollect,
   attackBannerSub,
@@ -66,7 +68,7 @@ import {
   stepCollection,
   waitLabel,
   type ActionOutcome,
-  type AttackReason,
+  type AttackTarget,
   type CollectMushroom,
   type CollectPlayer,
   type Facing,
@@ -87,7 +89,8 @@ const MAX_FRAME_MS = 100;
 /**
  * Depth bands: backdrop 0, weather behind 12, ground entities & houses 100 + y (front base),
  * weather front 1500, FX 1600, door prompt 1700, nameplates 1800, collect ring/bar 1850, wait labels 1880,
- * floating text 1900, OPEN signs 2050, chips 2100, flash banner 2200, intro banner 2300, red flash 2400.
+ * roof number badges + OPEN signs 2050, floating text 2080 (above signs so WHIFF! / -N PTS! / +10 stay
+ * readable at doors), chips 2100, flash banner 2200, intro banner 2300, red flash 2400.
  */
 const DEPTH_BASE = 100;
 const WEATHER_BACK_DEPTH = 12;
@@ -97,8 +100,8 @@ const PROMPT_DEPTH = 1700;
 const NAME_DEPTH = 1800;
 const PROGRESS_DEPTH = 1850;
 const WAIT_LABEL_DEPTH = 1880;
-const FLOAT_DEPTH = 1900;
 const SIGN_DEPTH = 2050;
+const FLOAT_DEPTH = 2080;
 const CHIP_DEPTH = 2100;
 const BANNER_DEPTH = 2200;
 const INTRO_DEPTH = 2300;
@@ -172,17 +175,34 @@ export interface PlayerDebugSnapshot {
   knockedHouse: number | null;
   knockCount: number;
   attackPenalties: number;
+  /** Harmless swings that hit no mushroom (cumulative this match). */
+  whiffs: number;
   collectingId: number | null;
 }
 
 export interface PenaltyRecord {
   hero: PlayerId;
   side: ControlSide;
-  reason: AttackReason;
+  /** Ids of the active mushrooms the penalized swing hit (at least one). */
+  hitIds: number[];
   /** Points the hero lost (their cumulative score before the wipe). */
   lostPoints: number;
   scoreBefore: number;
   round: number;
+}
+
+export interface WhiffRecord {
+  hero: PlayerId;
+  side: ControlSide;
+  round: number;
+}
+
+/** Result of the debug `attack(hero)` swing helper (the real action-key path). */
+export interface MushroomHuntSwingResult {
+  outcome: 'knock' | 'attack' | 'whiff';
+  /** True only when the swing hit at least one active mushroom and wiped the hero's score. */
+  penalty: boolean;
+  hitIds: number[];
 }
 
 export interface MushroomHuntSnapshot {
@@ -201,6 +221,7 @@ export interface MushroomHuntSnapshot {
   mushrooms: MushroomDebugSnapshot[];
   players: PlayerDebugSnapshot[];
   lastPenalty: PenaltyRecord | null;
+  lastWhiff: WhiffRecord | null;
   lastReason: string;
   input: { held: string[]; left: SideInput; right: SideInput };
   constants: {
@@ -213,6 +234,7 @@ export interface MushroomHuntSnapshot {
     TOTAL_ROUNDS: number;
     GREEN_POINTS: number;
     RED_POINTS: number;
+    ATTACK_RADIUS: number;
     MAX_HP: number;
   };
 }
@@ -229,6 +251,7 @@ interface PlayerRuntime {
   knockedHouse: number | null;
   knockCount: number;
   attackPenalties: number;
+  whiffs: number;
   hopMs: number;
   swingMs: number;
   hitFlashMs: number;
@@ -375,6 +398,7 @@ export class MushroomHuntScene extends Phaser.Scene {
   private knocks: KnockTracker = noKnocks();
   private score: Scores = heroMap(0);
   private lastPenalty: PenaltyRecord | null = null;
+  private lastWhiff: WhiffRecord | null = null;
   private lastReason = '';
   private nextMushroomId = 1;
   private elapsedMs = 0;
@@ -392,6 +416,12 @@ export class MushroomHuntScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- setup
 
+  /** Mario and Luigi use the same photo sprites as Block Bros. Brawl (canonical right-facing PNGs). */
+  preload(): void {
+    this.load.image('mario', '/sprites/mario.png');
+    this.load.image('luigi', '/sprites/luigi.png');
+  }
+
   create(): void {
     const { season } = this.cfg;
     buildTextures(this, season);
@@ -402,6 +432,7 @@ export class MushroomHuntScene extends Phaser.Scene {
     this.round = 1;
     this.ended = false;
     this.lastPenalty = null;
+    this.lastWhiff = null;
     this.lastReason = '';
     this.nextMushroomId = 1;
     this.elapsedMs = 0;
@@ -543,27 +574,29 @@ export class MushroomHuntScene extends Phaser.Scene {
     p2.setShadow(2, 2, '#1b140d', 0, true, true);
     const rule1 = this.add.text(0, 28, INTRO_HINTS.rule1, { fontFamily: FONT, fontSize: '10px', color: '#fff4d6' }).setOrigin(0.5);
     rule1.setShadow(2, 2, '#1b140d', 0, true, true);
-    const rule2 = this.add.text(0, 48, INTRO_HINTS.rule2, { fontFamily: FONT, fontSize: '10px', color: '#ff9a8a' }).setOrigin(0.5);
+    const rule2 = this.add.text(0, 45, INTRO_HINTS.rule2, { fontFamily: FONT, fontSize: '10px', color: '#ff9a8a' }).setOrigin(0.5);
     rule2.setShadow(2, 2, '#1b140d', 0, true, true);
-    const w = Math.max(520, title.width + 110, p1.width + 90, p2.width + 90, rule1.width + 90, rule2.width + 90);
+    const rule3 = this.add.text(0, 64, INTRO_HINTS.rule3, { fontFamily: FONT, fontSize: '10px', color: '#a8f0b8' }).setOrigin(0.5);
+    rule3.setShadow(2, 2, '#1b140d', 0, true, true);
+    const w = Math.max(520, title.width + 110, p1.width + 90, p2.width + 90, rule1.width + 90, rule2.width + 90, rule3.width + 90);
     const g = this.add.graphics();
     g.fillStyle(0x0a0705, 0.35);
-    blockyRect(g, -w / 2 + 6, -138, w, 212, 14);
+    blockyRect(g, -w / 2 + 6, -138, w, 228, 14);
     g.fillStyle(0x1b140d, 0.94);
-    blockyRect(g, -w / 2 - 4, -148, w + 8, 232, 14);
+    blockyRect(g, -w / 2 - 4, -148, w + 8, 248, 14);
     g.fillStyle(accent, 1);
-    blockyRect(g, -w / 2, -144, w, 224, 12);
+    blockyRect(g, -w / 2, -144, w, 240, 12);
     g.fillStyle(0x1e1813, 0.95);
-    blockyRect(g, -w / 2 + 5, -139, w - 10, 214, 9);
+    blockyRect(g, -w / 2 + 5, -139, w - 10, 230, 9);
     g.fillStyle(0xffffff, 0.1);
     g.fillRect(-w / 2 + 18, -134, w - 36, 4);
-    banner.add([g, title, season, p1, p2, rule1, rule2]);
+    banner.add([g, title, season, p1, p2, rule1, rule2, rule3]);
     this.introBanner = banner;
     this.introTitleText = title;
   }
 
   private heroTexture(id: PlayerId): string {
-    return TEX.hero(id);
+    return HERO_TEX[id];
   }
 
   private makePlayer(side: ControlSide): PlayerRuntime {
@@ -571,9 +604,10 @@ export class MushroomHuntScene extends Phaser.Scene {
     const tag = heroTag(side);
     const spawn = { ...SPAWNS[side] };
     const facing: Facing = SPAWN_FACING[side];
-    const shadow = this.add.image(spawn.x, spawn.y + 4, TEX.shadow).setScale(0.78).setDepth(DEPTH_BASE + spawn.y - 5);
+    const shadow = this.add.image(spawn.x, spawn.y + 4, TEX.shadow).setScale(0.95).setDepth(DEPTH_BASE + spawn.y - 5);
     const sprite = this.add.image(spawn.x, spawn.y, this.heroTexture(id)).setOrigin(0.5, 1);
     const drawH = HERO_DRAW_H[id];
+    // Same height for photo sprites (768 px tall PNGs) and voxel canvases (128 px); width follows each aspect.
     sprite.setScale(drawH / sprite.height);
     sprite.setFlipX(facing < 0);
     const cue = this.add.image(spawn.x, spawn.y - 4, TEX.cue).setTint(Phaser.Display.Color.HexStringToColor(PLAYERS[id].color).color).setScale(0.85);
@@ -610,6 +644,7 @@ export class MushroomHuntScene extends Phaser.Scene {
       knockedHouse: null,
       knockCount: 0,
       attackPenalties: 0,
+      whiffs: 0,
       hopMs: 0,
       swingMs: 0,
       hitFlashMs: 0,
@@ -1045,16 +1080,30 @@ export class MushroomHuntScene extends Phaser.Scene {
     if (this.introTitleText.text !== label) this.introTitleText.setText(label);
   }
 
-  /** Action key pressed for `side` (real key edge or debug helper): knock at a closed door, else attack penalty. */
+  /** Action key pressed for `side` (real key edge or debug helper): knock, mushroom-hit penalty, or whiff. */
   private handleAction(side: ControlSide): void {
-    if (this.ended) return;
+    this.performAction(side);
+  }
+
+  /**
+   * The single real action-key path: knock at a closed door during knock phase, else swing — an attack
+   * penalty ONLY when an active mushroom is within ATTACK_RADIUS, otherwise a harmless whiff.
+   */
+  private performAction(side: ControlSide): MushroomHuntSwingResult {
+    if (this.ended) return { outcome: 'whiff', penalty: false, hitIds: [] };
     const p = this.players[side];
-    const outcome: ActionOutcome = resolveAction(this.phase, p.knockedHouse, p.x, p.y, this.openedSet());
+    const outcome: ActionOutcome = resolveAction(this.phase, p.knockedHouse, p.x, p.y, this.openedSet(), this.mushrooms);
     if (outcome.kind === 'knock') {
       this.registerKnock(side, outcome.houseNumber);
-    } else {
-      this.registerAttack(side, outcome.reason);
+      return { outcome: 'knock', penalty: false, hitIds: [] };
     }
+    if (outcome.kind === 'attack') {
+      const hitIds = outcome.hits.map((h) => h.id);
+      this.registerAttack(side, outcome.hits);
+      return { outcome: 'attack', penalty: true, hitIds };
+    }
+    this.registerWhiff(side);
+    return { outcome: 'whiff', penalty: false, hitIds: [] };
   }
 
   /** Opens a closed house for `side`: the only place mushrooms spawn and the only safe use of the action key. */
@@ -1092,10 +1141,11 @@ export class MushroomHuntScene extends Phaser.Scene {
   }
 
   /**
-   * The action key was pressed somewhere that is not a valid knock: the hero's whole cumulative score
-   * immediately becomes 0 with unmistakable feedback (banner, floater, swat, red flash, sad sound).
+   * The swing hit at least one active mushroom: the hero's whole cumulative score immediately becomes 0
+   * with unmistakable feedback (banner, floater, swat, red flash, sad sound). Mushrooms are never collected
+   * or removed by the hit, and the other hero is untouched.
    */
-  private registerAttack(side: ControlSide, reason: AttackReason): void {
+  private registerAttack(side: ControlSide, hits: readonly AttackTarget[]): void {
     if (this.ended) return;
     const p = this.players[side];
     const before = Math.max(0, Math.floor(Number.isFinite(this.score[p.id]) ? this.score[p.id]! : 0));
@@ -1104,17 +1154,43 @@ export class MushroomHuntScene extends Phaser.Scene {
     p.swingMs = ATTACK_SWING_MS;
     p.hitFlashMs = 340;
     p.hopMs = 0;
-    this.lastPenalty = { hero: p.id, side, reason, lostPoints: before, scoreBefore: before, round: this.round };
+    const hitIds = hits.map((h) => h.id);
+    // A hit mushroom is never collected/removed by the swing, but any wait in progress on it starts over.
+    for (const hit of hits) {
+      const rt = this.mushroomById(hit.id);
+      if (rt && rt.state === 'collecting') {
+        rt.state = 'ready';
+        rt.progressMs = 0;
+        rt.collectorId = null;
+      }
+    }
+    this.lastPenalty = { hero: p.id, side, hitIds, lostPoints: before, scoreBefore: before, round: this.round };
     const name = PLAYERS[p.id].name;
-    this.lastReason = `${name} attacked (${reason}) — points wiped to 0!`;
+    this.lastReason = `${name} swung at a mushroom (${hitIds.length}) — points wiped to 0!`;
     this.penaltyFlashMs = ATTACK_SWING_MS;
     this.sfx.penalty();
 
-    this.flashBanner(ATTACK_BANNER_TITLE, attackBannerSub(name, reason), 0xff4a3a, 1350);
-    this.fxText(p.x, p.y - 100, penaltyFloater(before), '#ff7a6a', { size: 16, lifeMs: 1200, rise: 34 });
-    this.fxBurst(p.x, p.y - 40, [0xff4a4a, 0xffffff, 0xffd23f, 0xff8a7a], 10, 120, 420, 6);
+    this.flashBanner(ATTACK_BANNER_TITLE, attackBannerSub(name, hitIds.length), 0xff4a3a, 1350);
+    this.fxText(p.x, p.y - 126, penaltyFloater(before), '#ff7a6a', { size: 16, lifeMs: 1200, rise: 34 });
+    this.fxSprite(TEX.swat, p.x + 30 * p.facing, p.y - 42, 0.7, 1.1, 360, { flipX: p.facing < 0, rise: 6 });
+    for (const hit of hits) {
+      this.fxBurst(hit.x, hit.y - 18, [0xff4a4a, 0xffffff, 0xffd23f, 0xff8a7a], 6, 100, 360, 6);
+    }
     this.cameras.main.shake(160, 0.006);
     this.pushHud();
+  }
+
+  /** A swing that hit no mushroom: harmless swat animation + neutral WHIFF! floater, no penalty at all. */
+  private registerWhiff(side: ControlSide): void {
+    if (this.ended) return;
+    const p = this.players[side];
+    p.whiffs += 1;
+    p.swingMs = ATTACK_SWING_MS;
+    this.lastWhiff = { hero: p.id, side, round: this.round };
+    this.lastReason = `${PLAYERS[p.id].name} swung at nothing — harmless whiff!`;
+    this.sfx.whiff();
+    this.fxText(p.x, p.y - 124, WHIFF_FLOATER, '#e8f4ff', { size: 10, lifeMs: 700, rise: 20 });
+    this.fxSprite(TEX.whiff, p.x + 28 * p.facing, p.y - 42, 0.6, 1.0, 260, { flipX: p.facing < 0, rise: 4 });
   }
 
   private enterCollect(cause: 'both' | 'timeout'): void {
@@ -1434,7 +1510,7 @@ export class MushroomHuntScene extends Phaser.Scene {
       else p.sprite.clearTint();
       p.shadow.setPosition(p.x, p.y + 4);
       p.shadow.setDepth(DEPTH_BASE + p.y - 5);
-      p.shadow.setScale(0.78 - hop * 0.012 + swing * 0.06, 0.78 - hop * 0.006 + swing * 0.06);
+      p.shadow.setScale(0.95 - hop * 0.012 + swing * 0.06, 0.95 - hop * 0.006 + swing * 0.06);
       p.cue.setPosition(p.x, p.y - 4);
       p.cue.setFlipX(p.facing < 0);
       p.cue.setDepth(DEPTH_BASE + p.y + 2);
@@ -1727,10 +1803,12 @@ export class MushroomHuntScene extends Phaser.Scene {
           knockedHouse: p.knockedHouse,
           knockCount: p.knockCount,
           attackPenalties: p.attackPenalties,
+          whiffs: p.whiffs,
           collectingId: collectingByHero.get(p.id) ?? null,
         };
       }),
-      lastPenalty: this.lastPenalty ? { ...this.lastPenalty } : null,
+      lastPenalty: this.lastPenalty ? { ...this.lastPenalty, hitIds: [...this.lastPenalty.hitIds] } : null,
+      lastWhiff: this.lastWhiff ? { ...this.lastWhiff } : null,
       lastReason: this.lastReason,
       input: { held: [...this.held], left: sideInput(this.held, 'left'), right: sideInput(this.held, 'right') },
       constants: {
@@ -1743,6 +1821,7 @@ export class MushroomHuntScene extends Phaser.Scene {
         TOTAL_ROUNDS,
         GREEN_POINTS,
         RED_POINTS,
+        ATTACK_RADIUS,
         MAX_HP,
       },
     };
@@ -1777,16 +1856,16 @@ export class MushroomHuntScene extends Phaser.Scene {
     return this.registerKnock(side, houseNumber);
   }
 
-  /** Applies the real attack penalty to an active hero (always a penalty, even if they stand at a door). */
-  debugAttack(hero: PlayerId): boolean {
-    if (this.ended) return false;
+  /**
+   * Real action-key swing for an active hero (same path as pressing F / Num 0): `knock` at a valid closed
+   * door, `attack` (penalty) only when an active mushroom is within ATTACK_RADIUS, else a harmless `whiff`.
+   * Returns null for an inactive/ended/destroyed hero. Use `placePlayer` first to position the hero.
+   */
+  debugAttack(hero: PlayerId): MushroomHuntSwingResult | null {
+    if (this.ended) return null;
     const side = this.activeSide(hero);
-    if (!side) return false;
-    const p = this.players[side];
-    const outcome = resolveAction(this.phase, p.knockedHouse, p.x, p.y, this.openedSet());
-    const reason: AttackReason = outcome.kind === 'attack' ? outcome.reason : 'no-door';
-    this.registerAttack(side, reason);
-    return true;
+    if (!side) return null;
+    return this.performAction(side);
   }
 
   debugSetPhaseTimeLeft(ms: number): boolean {

@@ -127,7 +127,13 @@ export class Sfx {
     this.tone(1760, 0.2, 'triangle', 0.045, undefined, 0.23);
   }
 
-  /** Attack penalty: sad descending buzzer. */
+  /** Harmless whiff: soft quick swish, no sad tone. */
+  whiff(): void {
+    this.noise(0.11, 0.045, 900, 2200);
+    this.tone(420, 0.08, 'triangle', 0.025, 640);
+  }
+
+  /** Attack penalty (swing hit a mushroom): sad descending buzzer. */
   penalty(): void {
     this.tone(392, 0.16, 'sawtooth', 0.065, 330);
     this.tone(330, 0.18, 'sawtooth', 0.065, 262, 0.16);
