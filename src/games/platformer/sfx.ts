@@ -105,6 +105,19 @@ export class Sfx {
     this.tone(520, 0.12, 'triangle', 0.04, 260, 0.04);
   }
 
+  /** Bowser's Fire Flower: roaring flame whoosh + crackle. */
+  fire(): void {
+    this.noise(0.26, 0.11, 900, 240);
+    this.tone(190, 0.22, 'sawtooth', 0.06, 90);
+    this.tone(520, 0.12, 'triangle', 0.03, 240, 0.03);
+  }
+
+  /** Waluigi's racket swing: fast whippy swish + string pop. */
+  racket(): void {
+    this.noise(0.13, 0.085, 2400, 800);
+    this.tone(720, 0.07, 'square', 0.045, 360);
+  }
+
   /** Sleepy attack fizzle: tiny deflating puff. */
   fizzle(): void {
     this.noise(0.09, 0.035, 520, 240);

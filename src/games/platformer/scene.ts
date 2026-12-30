@@ -10,7 +10,6 @@ import {
   CONTACT_WINDUP_MS,
   ENEMY_MOTION,
   FACING_CUE,
-  HEART_PROJECTILE,
   HELD_WEAPONS,
   ENEMY_POINTS,
   GAMEPLAY_KEY_CODES,
@@ -129,6 +128,8 @@ export interface PlayerSnapshot {
   /** True once idleMs reaches SLEEPY_IDLE_MS: attacks fizzle until movement/jump input wakes the player. */
   sleepy: boolean;
   weapon: string;
+  /** Body sprite texture key (photo sprite for Mario/Luigi, procedural hero art for the rest). */
+  texture: string;
   /** Body sprite flip (canonical right-facing art is flipped only when facing left). */
   flipX: boolean;
   /** Always-held weapon sprite state (independent image above the body, depth 21). */
@@ -187,6 +188,8 @@ export interface HeroControlSnapshot {
 export interface ProjectileSnapshot {
   id: number;
   owner: PlayerId;
+  /** Texture key of the flying projectile (heart or fireball). */
+  texture: string;
   x: number;
   y: number;
   vx: number;
@@ -204,7 +207,7 @@ export interface BrawlSnapshot {
   maxHp: Record<PlayerId, number>;
   /** Active heroes only (the two on the keyboard sides); inactive heroes are absent. */
   players: Partial<Record<PlayerId, PlayerSnapshot>>;
-  /** Peach's in-flight Heart Wand projectiles. */
+  /** In-flight hero projectiles (Peach's Heart Wand hearts, Bowser's Fire Flower fireballs). */
   projectiles: ProjectileSnapshot[];
   enemies: EnemySnapshot[];
   liveEnemies: number;
@@ -334,12 +337,34 @@ interface Butterfly {
   baseScale: number;
 }
 
-const NAME = {
+const NAME: Record<PlayerId, { label: string; text: string; border: number; float: string }> = {
   mario: { label: 'MARIO', text: '#ff9e96', border: 0xe53935, float: '#ff8a7a' },
   luigi: { label: 'LUIGI', text: '#9be59a', border: 0x2e9e3e, float: '#8ff09a' },
   peach: { label: 'PEACH', text: '#ffb8dd', border: 0xff86c2, float: '#ffc2e2' },
   daisy: { label: 'DAISY', text: '#ffd27a', border: 0xffb52e, float: '#ffe08a' },
-} as const;
+  bowser: { label: 'BOWSER', text: '#ffbe7a', border: 0xe8812c, float: '#ffb066' },
+  waluigi: { label: 'WALUIGI', text: '#cdb0ff', border: 0x9d6bff, float: '#c9a8ff' },
+};
+
+/** Body sprite texture per hero (photo sprites for Mario/Luigi, procedural voxel art for the rest). */
+const SPRITE_TEX: Record<PlayerId, string> = {
+  mario: 'mario',
+  luigi: 'luigi',
+  peach: TEX.peach,
+  daisy: TEX.daisy,
+  bowser: TEX.bowser,
+  waluigi: TEX.waluigi,
+};
+
+/** Always-held weapon texture per hero (one image per player, depth 21). */
+const WEAPON_TEX: Record<PlayerId, string> = {
+  mario: TEX.sword,
+  luigi: TEX.glove,
+  peach: TEX.wand,
+  daisy: TEX.hammer,
+  bowser: TEX.flower,
+  waluigi: TEX.racket,
+};
 
 /** Per-hero particle colours for respawns and knockout bursts. */
 const HERO_FX: Record<PlayerId, { respawn: number; burst: number[] }> = {
@@ -347,6 +372,8 @@ const HERO_FX: Record<PlayerId, { respawn: number; burst: number[] }> = {
   luigi: { respawn: 0x8ff09a, burst: [0xf28a2a, 0x2f6df0, 0x8ff09a] },
   peach: { respawn: 0xffb0d9, burst: [0xff86c2, 0xffffff, 0xffd76a] },
   daisy: { respawn: 0xffd27a, burst: [0xffb52e, 0xffffff, 0x4fc98a] },
+  bowser: { respawn: 0xffb066, burst: [0xf08a24, 0xffe066, 0x238a3c] },
+  waluigi: { respawn: 0xc9a8ff, burst: [0x9d6bff, 0xffd23f, 0xffffff] },
 };
 
 /** Accent colour per season for the intro banner and the in-stage chip. */
@@ -726,15 +753,11 @@ export class BrawlScene extends Phaser.Scene {
   // ---------------------------------------------------------------- players
 
   private spriteKeyFor(id: PlayerId): string {
-    if (id === 'mario') return 'mario';
-    if (id === 'luigi') return 'luigi';
-    return id === 'peach' ? TEX.peach : TEX.daisy;
+    return SPRITE_TEX[id];
   }
 
   private weaponTexFor(id: PlayerId): string {
-    if (id === 'mario') return TEX.sword;
-    if (id === 'luigi') return TEX.glove;
-    return id === 'peach' ? TEX.wand : TEX.hammer;
+    return WEAPON_TEX[id];
   }
 
   private makePlayer(id: PlayerId): PlayerState {
@@ -1342,11 +1365,19 @@ export class BrawlScene extends Phaser.Scene {
         break;
       case 'peach':
         this.spawnWandCast(p);
-        this.spawnHeart(p, spec);
+        this.spawnHeroProjectile(p, spec);
         break;
       case 'daisy':
         this.spawnHammerSmash(p, spec);
         this.sfx.hammer();
+        break;
+      case 'bowser':
+        this.spawnFlowerCast(p);
+        this.spawnHeroProjectile(p, spec);
+        break;
+      case 'waluigi':
+        this.spawnRacketSwing(p, spec);
+        this.sfx.racket();
         break;
     }
     if (spec.kind === 'melee') this.processAttackHits(p);
@@ -1403,22 +1434,60 @@ export class BrawlScene extends Phaser.Scene {
     this.burst(bx + dir * 42, by - 74, 5, [0xffb8dd, 0xffffff, 0xff86c2], { speedMin: 30, speedMax: 110, lifespanMin: 150, lifespanMax: 300, gravity: -60, sizeStart: 0.9 });
   }
 
-  /** Peach's Heart Wand projectile: straight, no gravity, hits the first active enemy once. */
-  private spawnHeart(p: PlayerState, spec: WeaponSpec): void {
-    const pspec = spec.projectile ?? HEART_PROJECTILE;
+  /** Per-hero projectile look: texture, trail tint and impact FX colours (Peach heart / Bowser fireball). */
+  private projectileLook(owner: PlayerId): {
+    texture: string;
+    flipX: boolean;
+    trailTint: number[];
+    hitTint: number;
+    missTint: number;
+    hitColors: number[];
+    missColors: number[];
+  } {
+    if (owner === 'bowser') {
+      return {
+        texture: TEX.fireball,
+        flipX: true,
+        trailTint: [0xffe066, 0xff9a2e, 0xf0512a],
+        hitTint: 0xff9a2e,
+        missTint: 0xffc266,
+        hitColors: [0xffe066, 0xff9a2e, 0xffffff, 0xf0512a],
+        missColors: [0xffc266, 0xffe066],
+      };
+    }
+    return {
+      texture: TEX.heart,
+      flipX: false,
+      trailTint: [0xffc2e2, 0xffffff, 0xff86c2],
+      hitTint: 0xff86c2,
+      missTint: 0xffd0e8,
+      hitColors: [0xff86c2, 0xffffff, 0xffe066, 0xff5fa8],
+      missColors: [0xffd0e8, 0xffffff],
+    };
+  }
+
+  /**
+   * Generic hero projectile (Peach's heart, Bowser's fireball): straight, no gravity, hits the first active
+   * enemy once and despawns. The held weapon animates in place; no duplicate weapon image is spawned.
+   */
+  private spawnHeroProjectile(p: PlayerState, spec: WeaponSpec): void {
+    const pspec = spec.projectile;
+    if (!pspec) return;
+    const look = this.projectileLook(p.id);
     const state = spawnProjectile(this.rectOf(p.sprite), p.facing, pspec);
-    const image = this.add.image(Math.round(state.x), Math.round(state.y), TEX.heart).setDepth(25);
+    const image = this.add.image(Math.round(state.x), Math.round(state.y), look.texture).setDepth(25);
+    if (look.flipX) image.setFlipX(p.facing < 0);
     const trail = this.add
       .particles(0, 0, TEX.px, {
         follow: image,
         followOffset: { x: -p.facing * 8, y: 0 },
-        frequency: 38,
-        lifespan: 260,
+        frequency: p.id === 'bowser' ? 30 : 38,
+        lifespan: p.id === 'bowser' ? 280 : 260,
         quantity: 1,
         speed: { min: 8, max: 34 },
         alpha: { start: 0.85, end: 0 },
-        scale: { start: 0.6, end: 0.14 },
-        tint: [0xffc2e2, 0xffffff, 0xff86c2],
+        scale: { start: p.id === 'bowser' ? 0.75 : 0.6, end: 0.14 },
+        tint: look.trailTint,
       })
       .setDepth(24);
     this.projectiles.push({
@@ -1430,7 +1499,8 @@ export class BrawlScene extends Phaser.Scene {
       image,
       trail,
     });
-    this.sfx.wand();
+    if (p.id === 'bowser') this.sfx.fire();
+    else this.sfx.wand();
   }
 
   private updateProjectiles(dt: number): void {
@@ -1452,24 +1522,62 @@ export class BrawlScene extends Phaser.Scene {
         const spec = WEAPONS[proj.owner];
         this.removeProjectile(proj);
         this.hitEnemy(hit, spec.damage, proj.owner, proj.dir);
-        this.heartImpactFx(proj.state.x, proj.state.y, true);
+        this.projectileImpactFx(proj.owner, proj.state.x, proj.state.y, true);
       } else if (next.expired) {
         this.removeProjectile(proj);
-        this.heartImpactFx(proj.state.x, proj.state.y, false);
+        this.projectileImpactFx(proj.owner, proj.state.x, proj.state.y, false);
       }
     }
   }
 
-  private heartImpactFx(x: number, y: number, hit: boolean): void {
-    const fx = this.add.image(x, y, TEX.soft).setDepth(25).setTint(hit ? 0xff86c2 : 0xffd0e8).setAlpha(0.9).setScale(0.6);
+  private projectileImpactFx(owner: PlayerId, x: number, y: number, hit: boolean): void {
+    const look = this.projectileLook(owner);
+    const fx = this.add.image(x, y, TEX.soft).setDepth(25).setTint(hit ? look.hitTint : look.missTint).setAlpha(0.9).setScale(0.6);
     this.tweens.add({ targets: fx, scale: hit ? 1.9 : 1.2, alpha: 0, duration: hit ? 220 : 160, ease: 'Cubic.easeOut', onComplete: () => fx.destroy() });
     this.burst(
       x,
       y,
       hit ? 14 : 6,
-      hit ? [0xff86c2, 0xffffff, 0xffe066, 0xff5fa8] : [0xffd0e8, 0xffffff],
+      hit ? look.hitColors : look.missColors,
       { speedMin: hit ? 80 : 30, speedMax: hit ? 240 : 90, lifespanMin: 180, lifespanMax: hit ? 420 : 260, gravity: hit ? 260 : -60, sizeStart: 1.0 },
     );
+    if (owner === 'bowser') {
+      // Extra blocky ember poof ring so fireball impacts read apart from Peach's heart sparkles.
+      const poof = this.add.image(x, y, TEX.soft).setDepth(25).setTint(hit ? 0xffe066 : 0xf08a24).setAlpha(0.85).setScale(hit ? 0.5 : 0.35);
+      this.tweens.add({ targets: poof, scale: hit ? 1.5 : 0.9, alpha: 0, duration: hit ? 240 : 180, ease: 'Cubic.easeOut', onComplete: () => poof.destroy() });
+    }
+  }
+
+  /** Bowser's held Fire Flower raises/pulses via applyHeldPose(); this adds the flame flash + embers. */
+  private spawnFlowerCast(p: PlayerState): void {
+    const dir = p.attackDir;
+    const bx = p.sprite.x;
+    const by = p.sprite.y;
+    const flash = this.add.image(bx + dir * 50, by - 72, TEX.soft).setDepth(25).setTint(0xffb04a).setAlpha(0.95).setScale(0.6);
+    this.tweens.add({ targets: flash, scale: 1.5, alpha: 0, duration: 220, ease: 'Cubic.easeOut', onComplete: () => flash.destroy() });
+    this.burst(bx + dir * 48, by - 70, 8, [0xffe066, 0xff9a2e, 0xf0512a], { speedMin: 40, speedMax: 150, lifespanMin: 160, lifespanMax: 320, gravity: -80, sizeStart: 1.0 });
+  }
+
+  /** Waluigi's held racket swings via applyHeldPose(); this adds the long whipping arc + spin streak. */
+  private spawnRacketSwing(p: PlayerState, spec: WeaponSpec): void {
+    const dir = p.attackDir;
+    const bx = p.sprite.x;
+    const by = p.sprite.y;
+    const arc = this.add.image(bx + dir * (spec.reach - 58), by - 62, TEX.racketArc).setDepth(25).setFlipX(dir < 0);
+    arc.setAlpha(0.95).setScale(0.72).setAngle(-58 * dir);
+    this.tweens.add({
+      targets: arc,
+      scale: 1.12,
+      angle: 46 * dir,
+      alpha: 0,
+      duration: 250,
+      ease: 'Cubic.easeOut',
+      onComplete: () => arc.destroy(),
+    });
+    const streak = this.add.image(bx + dir * (spec.reach - 34), by - 62, TEX.px).setDepth(25).setTint(0xd9c2ff).setAlpha(0.8);
+    streak.setDisplaySize(12, 74).setAngle(-22 * dir);
+    this.tweens.add({ targets: streak, alpha: 0, scaleX: 2, scaleY: 1.35, angle: 18 * dir, x: streak.x + dir * 16, duration: 160, onComplete: () => streak.destroy() });
+    this.burst(bx + dir * (spec.reach - 26), by - 62, 6, [0xcdb0ff, 0xffd23f, 0xffffff], { speedMin: 50, speedMax: 170, lifespanMin: 140, lifespanMax: 280, gravity: 120, sizeStart: 0.9 });
   }
 
   /** Daisy's Flower Hammer: overhead golden mallet with a white daisy, chunky petal shockwave and ground dust. */
@@ -2406,6 +2514,7 @@ export class BrawlScene extends Phaser.Scene {
         idleMs: Math.round(p.idleMs),
         sleepy: isSleepy(p.idleMs),
         weapon: WEAPONS[id].name,
+        texture: p.sprite.texture.key,
         flipX: p.sprite.flipX,
         heldVisible: p.held.visible,
         heldTexture: p.held.texture.key,
@@ -2432,6 +2541,7 @@ export class BrawlScene extends Phaser.Scene {
       projectiles: this.projectiles.map((p) => ({
         id: p.id,
         owner: p.owner,
+        texture: p.image.texture.key,
         x: Math.round(p.state.x * 10) / 10,
         y: Math.round(p.state.y * 10) / 10,
         vx: Math.round(p.state.vx),

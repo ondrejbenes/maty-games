@@ -11,6 +11,7 @@ import {
   ENEMY_POINTS,
   ENEMY_TYPES,
   FACING_CUE,
+  FIREBALL_PROJECTILE,
   GAMEPLAY_KEY_CODES,
   HELD_WEAPONS,
   GROUND_TOP,
@@ -90,6 +91,7 @@ import {
   surfaceYAt,
 } from './rules';
 import type { EnemyType, PlatformSpec, SideInput } from './rules';
+import { HERO_ART, type HeroArtId } from './hero-art';
 
 const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
 const SEASONS: SeasonId[] = ['spring', 'summer', 'autumn', 'winter'];
@@ -524,17 +526,51 @@ describe('attack hitbox', () => {
 });
 
 describe('weapons balance', () => {
-  it('defines all four hero weapons as data with the agreed specs', () => {
+  it('defines all six hero weapons as data with the agreed specs', () => {
     expect(Object.keys(WEAPONS).sort()).toEqual([...PLAYER_IDS].sort());
+    expect(PLAYER_IDS).toHaveLength(6);
     const sword = WEAPONS.mario;
     const glove = WEAPONS.luigi;
     const wand = WEAPONS.peach;
     const hammer = WEAPONS.daisy;
+    const flower = WEAPONS.bowser;
+    const racket = WEAPONS.waluigi;
     expect(sword).toMatchObject({ name: 'Sword', kind: 'melee', cooldownMs: 300, reach: 110, damage: 1 });
     expect(glove).toMatchObject({ name: 'Power Glove', kind: 'melee', cooldownMs: 600, reach: 95, damage: 2 });
     expect(wand).toMatchObject({ name: 'Heart Wand', kind: 'projectile', cooldownMs: 420, damage: 1 });
     expect(wand.projectile).toEqual(HEART_PROJECTILE);
     expect(hammer).toMatchObject({ name: 'Flower Hammer', kind: 'melee', cooldownMs: 650, reach: 108, damage: 2 });
+    expect(flower).toMatchObject({
+      name: 'Fire Flower',
+      kind: 'projectile',
+      cooldownMs: 650,
+      damage: 2,
+      knockbackX: 380,
+      knockbackY: -260,
+      staggerMs: 300,
+    });
+    expect(flower.projectile).toEqual(FIREBALL_PROJECTILE);
+    expect(flower.projectile).toMatchObject({ speed: 520, lifetimeMs: 650, width: 32, height: 28 });
+    expect(flower.reach).toBeCloseTo(520 * 0.65);
+    expect(racket).toMatchObject({
+      name: 'Racket',
+      kind: 'melee',
+      cooldownMs: 340,
+      reach: 122,
+      damage: 1,
+      knockbackX: 300,
+      knockbackY: -220,
+      staggerMs: 200,
+    });
+    // Waluigi's racket has the longest melee reach; Bowser's fireball is shorter but heavier than Peach's heart.
+    for (const hero of ['mario', 'luigi', 'daisy'] as const) {
+      expect(racket.reach).toBeGreaterThan(WEAPONS[hero].reach);
+    }
+    expect(flower.damage).toBeGreaterThan(wand.damage);
+    expect(flower.cooldownMs).toBeGreaterThan(wand.cooldownMs);
+    expect(flower.projectile!.speed).toBeLessThan(wand.projectile!.speed);
+    expect(flower.reach).toBeLessThan(wand.reach / 2 + 10);
+    expect(flower.reach).toBeGreaterThan(300);
     // Sword stays fast/light; glove & hammer are heavy; hammer hits a little harder than the glove.
     expect(glove.knockbackX).toBeGreaterThan(sword.knockbackX);
     expect(glove.staggerMs).toBeGreaterThan(sword.staggerMs);
@@ -556,31 +592,47 @@ describe('weapons balance', () => {
     expect(hammer.activeMs).toBeGreaterThan(glove.activeMs);
   });
 
-  it('keeps all four heroes viable in a score race: similar melee DPS, Peach ranged reach and kill speeds under 3.5 s', () => {
+  it('keeps all six heroes viable in a score race: melee DPS cluster, ranged reach and kill speeds under 3.5 s', () => {
     const sword = WEAPONS.mario;
     const glove = WEAPONS.luigi;
     const wand = WEAPONS.peach;
     const hammer = WEAPONS.daisy;
+    const flower = WEAPONS.bowser;
+    const racket = WEAPONS.waluigi;
     const dps = (spec: { damage: number; cooldownMs: number }): number => spec.damage / (spec.cooldownMs / 1000);
-    // Sword and glove match; hammer is slightly slower per second but smashes harder with more reach/knockback.
+    // Sword and glove match; hammer and Bowser's fireball are slightly slower per hit but smash harder.
     expect(dps(sword)).toBeCloseTo(dps(glove));
     expect(dps(hammer)).toBeGreaterThan(dps(sword) * 0.85);
-    // Peach's ranged DPS is the lowest per second (she hits safely from across the arena).
+    expect(dps(flower)).toBeCloseTo(dps(hammer));
+    expect(dps(flower)).toBeGreaterThan(dps(sword) * 0.85);
+    expect(dps(flower)).toBeLessThan(dps(sword));
+    // Waluigi's fast long poke sits between Peach and the top melee DPS — viable, never broken.
+    expect(dps(racket)).toBeGreaterThan(2.5);
+    expect(dps(racket)).toBeLessThan(dps(sword));
+    expect(racket.cooldownMs).toBeGreaterThanOrEqual(sword.cooldownMs);
+    expect(racket.damage).toBe(1);
+    // Ranged DPS: Peach is lowest per second (longest range); Bowser trades range for double damage.
     expect(dps(wand)).toBeGreaterThan(2);
     expect(dps(wand)).toBeLessThan(dps(sword));
-    // Peach's projectile crosses a large slice of the 1280 px arena before expiring.
+    // Peach's projectile crosses a large slice of the 1280 px arena before expiring; Bowser's is medium range.
     const range = wand.projectile!.speed * (wand.projectile!.lifetimeMs / 1000);
     expect(range).toBeGreaterThan(600);
     expect(range).toBeLessThan(VIEW_W);
     expect(wand.reach).toBeCloseTo(range);
-    // Every enemy (Boo included) dies in under 3 s of focused melee hits and under 3.5 s of Heart Wand hits on every difficulty.
+    const fireRange = flower.projectile!.speed * (flower.projectile!.lifetimeMs / 1000);
+    expect(fireRange).toBeCloseTo(338);
+    expect(fireRange).toBeGreaterThan(300);
+    expect(fireRange).toBeLessThan(range / 1.8);
+    expect(flower.reach).toBeCloseTo(fireRange);
+    // Every enemy (Boo included) dies in under 3 s of focused melee hits and under 3.5 s of ranged hits on every difficulty.
     for (const difficulty of DIFFICULTIES) {
       for (const type of ENEMY_TYPES) {
         const hp = ENEMY_HP[difficulty][type];
-        for (const spec of [sword, glove, hammer]) {
+        for (const spec of [sword, glove, hammer, racket]) {
           expect(Math.ceil(hp / spec.damage) * spec.cooldownMs).toBeLessThan(3000);
         }
         expect(Math.ceil(hp / wand.damage) * wand.cooldownMs).toBeLessThan(3500);
+        expect(Math.ceil(hp / flower.damage) * flower.cooldownMs).toBeLessThan(3500);
       }
     }
   });
@@ -691,6 +743,198 @@ describe('Heart Wand projectile helpers', () => {
   });
 });
 
+describe('Bowser Fire Flower projectile helpers', () => {
+  const playerBody = { x: 500 - PLAYER.bodyW / 2, y: GROUND_TOP - PLAYER.bodyH, w: PLAYER.bodyW, h: PLAYER.bodyH };
+  const flower = WEAPONS.bowser;
+  const fire = flower.projectile!;
+
+  it('specs a medium-range heavy fireball: 2 damage, ~650 ms cooldown, 520 px/s, 650 ms lifetime (~338 px)', () => {
+    expect(flower.kind).toBe('projectile');
+    expect(flower.damage).toBe(2);
+    expect(flower.cooldownMs).toBe(650);
+    expect(fire).toEqual(FIREBALL_PROJECTILE);
+    expect(fire.speed).toBe(520);
+    expect(fire.lifetimeMs).toBe(650);
+    expect(fire.width).toBe(32);
+    expect(fire.height).toBe(28);
+    expect(fire.speed * (fire.lifetimeMs / 1000)).toBeCloseTo(338);
+    expect(flower.reach).toBeCloseTo(338);
+    expect(flower.knockbackX).toBe(380);
+    expect(flower.knockbackY).toBe(-260);
+    expect(flower.staggerMs).toBe(300);
+  });
+
+  it('spawns in front of Bowser, flies straight with no gravity both ways and expires at 650 ms', () => {
+    const right = spawnProjectile(playerBody, 1, fire);
+    expect(right.x).toBe(500 + fire.spawnOffsetX);
+    expect(right.y).toBe(GROUND_TOP - fire.spawnOffsetY);
+    expect(right.vx).toBe(520);
+    expect(right.vy).toBe(0);
+    expect(right.ageMs).toBe(0);
+    const left = spawnProjectile(playerBody, -1, fire);
+    expect(left.x).toBe(500 - fire.spawnOffsetX);
+    expect(left.vx).toBe(-520);
+    expect(left.vy).toBe(0);
+    expect(left.y).toBe(right.y);
+
+    // Low gravity-free steps in the middle of the arena: 13 steps of 50 ms reach the 650 ms lifetime.
+    let p = spawnProjectile({ x: 300, y: 528, w: 44, h: 92 }, 1, fire);
+    const y0 = p.y;
+    let expired = false;
+    let steps = 0;
+    while (!expired && steps < 100) {
+      const next = advanceProjectile(p, 50, fire);
+      expect(next.y).toBe(y0);
+      expect(next.expired).toBe(steps + 1 >= 13);
+      p = { x: next.x, y: next.y, vx: next.vx, vy: next.vy, ageMs: next.ageMs };
+      expired = next.expired;
+      steps += 1;
+    }
+    expect(expired).toBe(true);
+    expect(p.ageMs).toBe(650);
+    expect(p.x).toBeCloseTo(322 + fire.spawnOffsetX + 520 * 0.65);
+
+    // Invalid dt is ignored; leaving the arena expires early.
+    const still = advanceProjectile(spawnProjectile(playerBody, 1, fire), 0, fire);
+    expect(still.expired).toBe(false);
+    const bad = advanceProjectile(spawnProjectile(playerBody, 1, fire), Number.NaN, fire);
+    expect(bad.x).toBe(500 + fire.spawnOffsetX - PLAYER.bodyW / 2 + PLAYER.bodyW / 2);
+    const offRight = advanceProjectile({ x: VIEW_W - 2, y: 300, vx: fire.speed, vy: 0, ageMs: 0 }, 50, fire);
+    expect(offRight.expired).toBe(true);
+    expect(offRight.ageMs).toBeLessThan(fire.lifetimeMs);
+  });
+
+  it('is a 32x28 one-sided hitbox that overlaps ground enemies, Bob-omb and a Boo at torso height', () => {
+    const moved = advanceProjectile(spawnProjectile(playerBody, 1, fire), 100, fire);
+    const rect = projectileRect(moved.x, moved.y, fire);
+    expect(rect.w).toBe(32);
+    expect(rect.h).toBe(28);
+    const turtle = { x: 500 + 72, y: GROUND_TOP - ENEMY_MOTION.turtle.bodyH, w: ENEMY_MOTION.turtle.bodyW, h: ENEMY_MOTION.turtle.bodyH };
+    const mushroom = { x: 500 + 64, y: GROUND_TOP - ENEMY_MOTION.mushroom.bodyH, w: ENEMY_MOTION.mushroom.bodyW, h: ENEMY_MOTION.mushroom.bodyH };
+    const bobomb = { x: 500 + 70, y: GROUND_TOP - ENEMY_MOTION.bobomb.bodyH, w: ENEMY_MOTION.bobomb.bodyW, h: ENEMY_MOTION.bobomb.bodyH };
+    expect(rectsOverlap(rect, turtle)).toBe(true);
+    expect(rectsOverlap(rect, mushroom)).toBe(true);
+    expect(rectsOverlap(rect, bobomb)).toBe(true);
+    const aim = booAimPoint(500 + 74, GROUND_TOP);
+    const boo = { x: aim.x - ENEMY_MOTION.boo.bodyW / 2, y: aim.y - ENEMY_MOTION.boo.bodyH / 2, w: ENEMY_MOTION.boo.bodyW, h: ENEMY_MOTION.boo.bodyH };
+    expect(rectsOverlap(projectileRect(aim.x, spawnProjectile(playerBody, 1, fire).y, fire), boo)).toBe(true);
+    // One-sided: nothing behind Bowser is hit.
+    const leftP = advanceProjectile(spawnProjectile(playerBody, -1, fire), 100, fire);
+    expect(rectsOverlap(projectileRect(leftP.x, leftP.y, fire), turtle)).toBe(false);
+    const behind = { x: 500 - 72 - ENEMY_MOTION.turtle.bodyW, y: GROUND_TOP - ENEMY_MOTION.turtle.bodyH, w: ENEMY_MOTION.turtle.bodyW, h: ENEMY_MOTION.turtle.bodyH };
+    expect(rectsOverlap(projectileRect(leftP.x, leftP.y, fire), behind)).toBe(true);
+  });
+
+  it('deals 2 damage: one-shots easy shiitake/Boo and defuses a Bob-omb on 2 hits at hardest (kill credit to Bowser rules)', () => {
+    // Pure kill math: weapon kills pay the full enemy points to the killer (Bowser), and 2 damage kills
+    // EASY turtle (3 HP) in 2 hits, NORMAL shiitake in 2, etc.
+    for (const type of ENEMY_TYPES) {
+      expect(pointsForKill(type, 'weapon')).toBe(ENEMY_POINTS[type]);
+      expect(pointsForKill(type, 'blast')).toBe(0);
+    }
+    expect(Math.ceil(ENEMY_HP.easy.turtle / flower.damage)).toBe(2);
+    expect(Math.ceil(ENEMY_HP.easy.mushroom / flower.damage)).toBe(1);
+    expect(Math.ceil(ENEMY_HP.normal.turtle / flower.damage)).toBe(3);
+    expect(Math.ceil(ENEMY_HP.normal.bobomb / flower.damage)).toBe(2);
+    // Hard turtle needs 4 fireballs at 650 ms -> 2.6 s, under the 3.5 s ranged budget.
+    expect(Math.ceil(ENEMY_HP.hard.turtle / flower.damage) * flower.cooldownMs).toBeLessThan(3500);
+  });
+});
+
+describe('Waluigi Racket mechanics', () => {
+  const body = { x: 500 - PLAYER.bodyW / 2, y: GROUND_TOP - PLAYER.bodyH, w: PLAYER.bodyW, h: PLAYER.bodyH };
+  const racket = WEAPONS.waluigi;
+
+  it('specs a fast long poke: 1 damage, 340 ms cooldown, 122 px reach (longest melee), light knockback/stagger', () => {
+    expect(racket.kind).toBe('melee');
+    expect(racket.damage).toBe(1);
+    expect(racket.cooldownMs).toBe(340);
+    expect(racket.reach).toBe(122);
+    expect(racket.knockbackX).toBe(300);
+    expect(racket.knockbackY).toBe(-220);
+    expect(racket.staggerMs).toBe(200);
+    expect(racket.projectile).toBeUndefined();
+    expect(racket.activeMs).toBe(150);
+    for (const hero of PLAYER_IDS) {
+      if (hero === 'waluigi') continue;
+      if (WEAPONS[hero].kind !== 'melee') continue;
+      expect(racket.reach).toBeGreaterThan(WEAPONS[hero].reach);
+    }
+  });
+
+  it('hits at 122 px reach one-sided and misses just beyond it; Boo and ground enemies both connect', () => {
+    const inReach = { x: 500 + 118, y: GROUND_TOP - 46, w: 24, h: 46 };
+    const outOfReach = { x: 500 + 126, y: GROUND_TOP - 46, w: 24, h: 46 };
+    expect(rectsOverlap(attackBox(body, 1, racket.reach), inReach)).toBe(true);
+    expect(rectsOverlap(attackBox(body, 1, racket.reach), outOfReach)).toBe(false);
+    expect(rectsOverlap(attackBox(body, -1, racket.reach), inReach)).toBe(false);
+    expect(rectsOverlap(attackBox(body, -1, racket.reach), { x: 500 - 118 - 24, y: GROUND_TOP - 46, w: 24, h: 46 })).toBe(true);
+    const aim = booAimPoint(500 + 116, GROUND_TOP);
+    const boo = { x: aim.x - ENEMY_MOTION.boo.bodyW / 2, y: aim.y - ENEMY_MOTION.boo.bodyH / 2, w: ENEMY_MOTION.boo.bodyW, h: ENEMY_MOTION.boo.bodyH };
+    expect(rectsOverlap(attackBox(body, 1, racket.reach), boo)).toBe(true);
+  });
+
+  it('has no broken 2-hit exploit: 1 damage per swing, slower than sword, viable DPS under 3.0', () => {
+    const sword = WEAPONS.mario;
+    const dps = (spec: { damage: number; cooldownMs: number }): number => spec.damage / (spec.cooldownMs / 1000);
+    expect(dps(racket)).toBeLessThanOrEqual(3);
+    expect(dps(racket)).toBeLessThan(dps(sword));
+    expect(racket.cooldownMs).toBeGreaterThanOrEqual(sword.cooldownMs);
+    expect(dps(racket)).toBeGreaterThan(2.5);
+    // A single swing can never kill a 2+ HP enemy, so one swing cannot double-dip points.
+    for (const difficulty of DIFFICULTIES) {
+      for (const type of ENEMY_TYPES) {
+        expect(ENEMY_HP[difficulty][type]).toBeGreaterThan(racket.damage);
+        expect(Math.ceil(ENEMY_HP[difficulty][type] / racket.damage) * racket.cooldownMs).toBeLessThan(3000);
+      }
+    }
+    // No friendly fire: hit tests only ever consider enemy runtime list; Racket has no projectile spec.
+    expect(racket.projectile).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------- procedural hero art
+
+describe('procedural hero art (hero-art.ts)', () => {
+  const procedural: HeroArtId[] = ['peach', 'daisy', 'bowser', 'waluigi'];
+
+  it('covers exactly the four procedural heroes (no photo heroes)', () => {
+    expect(Object.keys(HERO_ART).sort()).toEqual([...procedural].sort());
+    expect(HERO_ART).not.toHaveProperty('mario');
+    expect(HERO_ART).not.toHaveProperty('luigi');
+  });
+
+  it('keeps every hero grid 20 columns wide with palette-only glyphs, and Bowser/Waluigi at 20x32', () => {
+    for (const id of procedural) {
+      const { rows, palette } = HERO_ART[id];
+      expect(rows.length).toBeGreaterThanOrEqual(32);
+      for (const row of rows) expect(row.length).toBe(20);
+      for (const row of rows) {
+        for (const ch of row) {
+          if (ch === '.') continue;
+          expect(palette[ch], `${id} glyph ${ch}`).toBeDefined();
+        }
+      }
+    }
+    expect(HERO_ART.bowser.rows).toHaveLength(32);
+    expect(HERO_ART.waluigi.rows).toHaveLength(32);
+    // Bowser uses dark-green shell + cream horns/spikes, orange body, red mane and black cuffs.
+    const bowserColors = new Set(Object.values(HERO_ART.bowser.palette));
+    expect(bowserColors.has('#238a3c')).toBe(true); // dark green shell
+    expect(bowserColors.has('#fff0c0')).toBe(true); // cream horns/rim
+    expect(bowserColors.has('#f08a24')).toBe(true); // orange body
+    expect(bowserColors.has('#e03528')).toBe(true); // red mane
+    expect(bowserColors.has('#231c18')).toBe(true); // black cuffs
+    // Waluigi uses purple cap/overalls, yellow emblem/buttons, pale face, pink nose and black mustache.
+    const waluigiColors = new Set(Object.values(HERO_ART.waluigi.palette));
+    expect(waluigiColors.has('#7b3fc4')).toBe(true); // purple
+    expect(waluigiColors.has('#ffd23f')).toBe(true); // yellow
+    expect(waluigiColors.has('#f4d6b8')).toBe(true); // pale face
+    expect(waluigiColors.has('#f49aa8')).toBe(true); // pink nose
+    expect(waluigiColors.has('#241a12')).toBe(true); // black mustache
+  });
+});
+
 // ---------------------------------------------------------------- sleepy
 
 describe('sleepy anti-camping rule', () => {
@@ -740,13 +984,13 @@ describe('sleepy anti-camping rule', () => {
   });
 });
 
-describe('weapon reach for all four heroes', () => {
-  it('melee weapons (sword, glove, hammer) reach a Boo at aim height and ground enemies one-sided; wand spawns at chest height', () => {
+describe('weapon reach for all six heroes', () => {
+  it('melee weapons (sword, glove, hammer, racket) reach a Boo at aim height and ground enemies one-sided; ranged weapons spawn in front', () => {
     const feetY = GROUND_TOP;
     const body = { x: 500 - PLAYER.bodyW / 2, y: feetY - PLAYER.bodyH, w: PLAYER.bodyW, h: PLAYER.bodyH };
     const aim = booAimPoint(500 + 70, feetY);
     const booRect = { x: aim.x - ENEMY_MOTION.boo.bodyW / 2, y: aim.y - ENEMY_MOTION.boo.bodyH / 2, w: ENEMY_MOTION.boo.bodyW, h: ENEMY_MOTION.boo.bodyH };
-    for (const hero of ['mario', 'luigi', 'daisy'] as const) {
+    for (const hero of ['mario', 'luigi', 'daisy', 'waluigi'] as const) {
       const reach = WEAPONS[hero].reach;
       expect(WEAPONS[hero].kind).toBe('melee');
       expect(rectsOverlap(attackBox(body, 1, reach), booRect)).toBe(true);
@@ -756,6 +1000,19 @@ describe('weapon reach for all four heroes', () => {
     const farEnemy = { x: 500 + 100, y: feetY - 46, w: 40, h: 46 };
     expect(rectsOverlap(attackBox(body, 1, WEAPONS.daisy.reach), farEnemy)).toBe(true);
     expect(rectsOverlap(attackBox(body, 1, WEAPONS.luigi.reach), farEnemy)).toBe(false);
+    // Waluigi's racket is the longest melee poke: it reaches an enemy 118 px ahead that even the hammer misses,
+    // but still one-sided (never behind him).
+    const racketFar = { x: 500 + 120, y: feetY - 46, w: 40, h: 46 };
+    expect(rectsOverlap(attackBox(body, 1, WEAPONS.waluigi.reach), racketFar)).toBe(true);
+    expect(rectsOverlap(attackBox(body, -1, WEAPONS.waluigi.reach), racketFar)).toBe(false);
+    expect(rectsOverlap(attackBox(body, 1, WEAPONS.daisy.reach), racketFar)).toBe(false);
+    expect(rectsOverlap(attackBox(body, 1, WEAPONS.mario.reach), racketFar)).toBe(false);
+    // Bowser's Fire Flower is a projectile weapon too: chest-height fireball in front, no melee hitbox.
+    expect(WEAPONS.bowser.kind).toBe('projectile');
+    const fire = spawnProjectile(body, 1, WEAPONS.bowser.projectile!);
+    expect(fire.x).toBe(500 + WEAPONS.bowser.projectile!.spawnOffsetX);
+    expect(fire.y).toBe(feetY - WEAPONS.bowser.projectile!.spawnOffsetY);
+    expect(rectsOverlap(attackBox(body, 1, WEAPONS.waluigi.reach), booRect)).toBe(true);
     // Peach's wand is a projectile weapon: no melee hitbox, spawns a heart at chest height in front.
     expect(WEAPONS.peach.kind).toBe('projectile');
     const heart = spawnProjectile(body, 1, WEAPONS.peach.projectile!);
@@ -1431,25 +1688,28 @@ describe('round clock and HUD helpers', () => {
     expect(isFinalTenSeconds(-5)).toBe(false);
   });
 
-  it('builds the initial 4-key HUD state: active heroes full, inactive heroes zeroed', () => {
+  it('builds the initial 6-key HUD state: active heroes full, inactive heroes zeroed', () => {
     for (const durationSec of [60, 120, 300] as const) {
       const hud = initialHud(durationSec, { leftHero: 'mario', rightHero: 'luigi' });
       expect(hud).toEqual({
         timeLeftMs: durationSec * 1000,
-        score: { mario: 0, luigi: 0, peach: 0, daisy: 0 },
-        hp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
-        maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
+        score: { mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+        hp: { mario: 5, luigi: 5, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+        maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
       });
     }
     const pd = initialHud(60, { leftHero: 'peach', rightHero: 'daisy' });
-    expect(pd.hp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5 });
-    expect(pd.maxHp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5 });
-    expect(pd.score).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
-    expect(heroMap(3)).toEqual({ mario: 3, luigi: 3, peach: 3, daisy: 3 });
+    expect(pd.hp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 });
+    expect(pd.maxHp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 });
+    expect(pd.score).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(heroMap(3)).toEqual({ mario: 3, luigi: 3, peach: 3, daisy: 3, bowser: 3, waluigi: 3 });
+    const bw = initialHud(60, { leftHero: 'bowser', rightHero: 'waluigi' });
+    expect(bw.hp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 5, waluigi: 5 });
+    expect(bw.maxHp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 5, waluigi: 5 });
     expect(Object.keys(pd.hp).sort()).toEqual([...PLAYER_IDS].sort());
   });
 
-  it('keeps only the two active heroes at full HP for every one of the 12 rosters', () => {
+  it('keeps only the two active heroes at full HP for every one of the 30 rosters', () => {
     for (const left of PLAYER_IDS) {
       for (const right of PLAYER_IDS) {
         if (left === right) continue;
@@ -1460,9 +1720,9 @@ describe('round clock and HUD helpers', () => {
           expect(hud.maxHp[id]).toBe(active ? PLAYER.maxHp : 0);
           expect(hud.score[id]).toBe(0);
         }
-        expect(Object.keys(hud.score)).toHaveLength(4);
-        expect(Object.keys(hud.hp)).toHaveLength(4);
-        expect(Object.keys(hud.maxHp)).toHaveLength(4);
+        expect(Object.keys(hud.score)).toHaveLength(6);
+        expect(Object.keys(hud.hp)).toHaveLength(6);
+        expect(Object.keys(hud.maxHp)).toHaveLength(6);
       }
     }
   });
@@ -1502,13 +1762,20 @@ describe('round clock and HUD helpers', () => {
     expect(playerSpawn('daisy', 'peach')).toEqual(SIDE_SPAWNS.right);
     expect(playerSpawn('mario', 'peach')).toEqual(SIDE_SPAWNS.right);
     expect(playerSpawn('peach', 'mario')).toEqual(SIDE_SPAWNS.right);
+    // New heroes follow the same keyboard-side spawn rule, including swapped rosters.
+    expect(playerSpawn('bowser', 'waluigi')).toEqual(SIDE_SPAWNS.right);
+    expect(playerSpawn('waluigi', 'bowser')).toEqual(SIDE_SPAWNS.right);
+    expect(playerSpawn('waluigi', 'waluigi')).toEqual(SIDE_SPAWNS.left);
+    expect(playerSpawn('waluigi', 'peach')).toEqual(SIDE_SPAWNS.right);
+    expect(playerSpawn('bowser', 'luigi')).toEqual(SIDE_SPAWNS.right);
+    expect(playerSpawn('luigi', 'bowser')).toEqual(SIDE_SPAWNS.right);
   });
 });
 
 describe('held weapons and facing cue', () => {
   const restInput = { attackPhase: null, timeMs: 0, speed: 0, grounded: true, vy: 0, sleepy: false };
 
-  it('mounts a weapon for all four heroes with attack animation covering the hitbox window', () => {
+  it('mounts a weapon for all six heroes with attack animation covering the hitbox window', () => {
     for (const id of PLAYER_IDS) {
       const spec = HELD_WEAPONS[id];
       expect(spec.attackAnimMs).toBeGreaterThanOrEqual(WEAPONS[id].activeMs);
@@ -1592,6 +1859,33 @@ describe('held weapons and facing cue', () => {
     const a = heldWeaponPose('mario', 1, { ...restInput, speed: 275, timeMs: 40 });
     const b = heldWeaponPose('mario', 1, { ...restInput, speed: 275, timeMs: 127 });
     expect(a.angleDeg).not.toBeCloseTo(b.angleDeg, 3);
+  });
+
+  it("holds Bowser's Fire Flower and Waluigi's Racket at the front side with distinct attack keyframes", () => {
+    for (const id of ['bowser', 'waluigi'] as const) {
+      const rest = heldWeaponPose(id, 1, restInput);
+      const windup = heldWeaponPose(id, 1, { ...restInput, attackPhase: 0.18 });
+      const strike = heldWeaponPose(id, 1, { ...restInput, attackPhase: 0.55 });
+      expect(rest.x).toBeGreaterThan(20);
+      expect(rest.y).toBeLessThan(-40); // held up beside the torso, clear of the ground
+      expect(windup.angleDeg).not.toBeCloseTo(rest.angleDeg, 2);
+      expect(strike.angleDeg).not.toBeCloseTo(rest.angleDeg, 2);
+      expect(strike.x).toBeGreaterThan(rest.x + 5);
+      // Sleepy droop keeps each weapon visible above the feet.
+      const sleepy = heldWeaponPose(id, 1, { ...restInput, sleepy: true });
+      expect(sleepy.angleDeg).toBeGreaterThan(rest.angleDeg + 10);
+      expect(sleepy.y).toBeLessThan(0);
+      // Grip stays in the hand: weapon centre is reachable from the rest grip offset.
+      const spec = HELD_WEAPONS[id];
+      expect(Math.hypot(spec.gripFromCenterX, spec.gripFromCenterY)).toBeGreaterThan(0);
+    }
+    // Racket swings through a much wider arc than the Fire Flower pulse (whipping swing vs raised torch).
+    const racketRest = heldWeaponPose('waluigi', 1, restInput).angleDeg;
+    const racketStrike = heldWeaponPose('waluigi', 1, { ...restInput, attackPhase: 0.55 }).angleDeg;
+    expect(Math.abs(racketStrike - racketRest)).toBeGreaterThan(40);
+    // Held attack animation length matches the 55 % strike convention for the new heroes.
+    expect(HELD_WEAPONS.bowser.attackAnimMs).toBe(Math.round(WEAPONS.bowser.activeMs / 0.55));
+    expect(HELD_WEAPONS.waluigi.attackAnimMs).toBe(Math.round(WEAPONS.waluigi.activeMs / 0.55));
   });
 
   it('keeps the ground facing cue ahead of the feet, pointing along facing', () => {

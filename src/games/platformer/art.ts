@@ -24,10 +24,16 @@ export const TEX = {
   shock: 'brawl-shock',
   peach: 'brawl-hero-peach',
   daisy: 'brawl-hero-daisy',
+  bowser: 'brawl-hero-bowser',
+  waluigi: 'brawl-hero-waluigi',
   wand: 'brawl-wand',
   heart: 'brawl-heart',
   hammer: 'brawl-hammer',
   flowerShock: 'brawl-flower-shock',
+  flower: 'brawl-fire-flower',
+  fireball: 'brawl-fireball',
+  racket: 'brawl-racket',
+  racketArc: 'brawl-racket-arc',
   cue: 'brawl-facing-cue',
   zzz: 'brawl-zzz',
   weather: {
@@ -868,6 +874,119 @@ function drawFlowerShock(g: Ctx): void {
       px(g, cx + Math.cos(a + 0.4) * leaf - 5, cy + Math.sin(a + 0.4) * leaf - 5, 10, 10, 'rgba(92, 201, 75, 0.92)');
     }
   }
+}
+
+
+// ---------------------------------------------------------------- Bowser & Waluigi weapons / fx
+
+/** Bowser's always-held Fire Flower: blocky orange/yellow flame petals on a green stem. */
+function drawFireFlower(g: Ctx): void {
+  drawMatrix(
+    g,
+    [
+      '....K..K....',
+      '...KYKKYK...',
+      '..KYYKKYYK..',
+      '.KYYOYYOYYK.',
+      '.KYOOYYOOYK.',
+      'KYYOROOYOYYK',
+      'KYYORRRROYYK',
+      'KYYORRRROYYK',
+      '.KKYOOOOYKK.',
+      '..KKGGGGKK..',
+      '...KGGGGK...',
+      '..KGgGGgGK..',
+      '.KLKGGGGKLK.',
+      '..KGgGGgGK..',
+      '...KGGGGK...',
+      '...KKKKKK...',
+    ],
+    { K: '#2a1a08', Y: '#ffe066', O: '#ff9a2e', R: '#f0512a', G: '#3fae4a', g: '#237a33', L: '#7fe06c' },
+    4,
+  );
+}
+
+/** Bowser's Fire Flower projectile: compact blocky orange/yellow fireball with a red-hot core. */
+function drawFireball(g: Ctx): void {
+  drawMatrix(
+    g,
+    [
+      '...KKK...',
+      '..KYYYK..',
+      '.KYYOYYK.',
+      'KYYOROYYK',
+      'KYORRRROK',
+      '.KYORROK.',
+      '..KYYYK..',
+      '...KKK...',
+    ],
+    { K: '#2a1608', Y: '#ffe066', O: '#ff9a2e', R: '#f0512a' },
+    4,
+  );
+}
+
+/** Waluigi's always-held Racket: purple/yellow blocky tennis racket with a visible string grid. */
+function drawRacket(g: Ctx): void {
+  drawMatrix(
+    g,
+    [
+      '....KKKKKK....',
+      '..KKPPPPPPKK..',
+      '.KPPPPPPPPPPK.',
+      'KPPYYYYYYYYPPK',
+      'KPPYJYJJYJYPPK',
+      'KPPYYYYYYYYPPK',
+      'KPPYJYJJYJYPPK',
+      'KPPYJYJJYJYPPK',
+      'KPPYYYYYYYYPPK',
+      'KPPYJYJJYJYPPK',
+      'KPPYYYYYYYYPPK',
+      '.KPPPPPPPPPPK.',
+      '..KKPPPPPPKK..',
+      '...KPPYYPPK...',
+      '....KYYYYK....',
+      '....KPPPPK....',
+      '....KYYYYK....',
+      '....KPPPPK....',
+      '....KPPPPK....',
+      '....KYYYYK....',
+      '....KKKKKK....',
+    ],
+    { K: '#1c1026', P: '#7b3fc4', Y: '#ffd23f', J: '#2a1838' },
+    4,
+  );
+}
+
+/** Waluigi's racket swing: long whipping purple/yellow arc with a white-hot leading edge. */
+function drawRacketArc(g: Ctx): void {
+  const cx = 80;
+  const cy = 84;
+  // wide purple outer wedge
+  for (let a = -1.35; a <= 1.35; a += 0.075) {
+    const r = 66;
+    const s = 16;
+    px(g, cx + Math.cos(a) * r - s / 2, cy + Math.sin(a) * r - s / 2, s, s, 'rgba(157, 107, 255, 0.92)');
+  }
+  // yellow inner arc
+  for (let a = -1.25; a <= 1.25; a += 0.07) {
+    const r = 55;
+    const s = 12;
+    px(g, cx + Math.cos(a) * r - s / 2, cy + Math.sin(a) * r - s / 2, s, s, 'rgba(255, 210, 63, 0.96)');
+  }
+  // bright white leading streak
+  for (let a = -1.1; a <= 1.1; a += 0.075) {
+    const r = 44;
+    const s = 9;
+    px(g, cx + Math.cos(a) * r - s / 2, cy + Math.sin(a) * r - s / 2, s, s, 'rgba(255, 255, 255, 1)');
+  }
+  // trailing spin streak blocks behind the swing
+  for (let a = -0.9; a <= 0.9; a += 0.26) {
+    const r = 28;
+    px(g, cx + Math.cos(a) * r - 4, cy + Math.sin(a) * r - 4, 8, 8, 'rgba(201, 168, 255, 0.85)');
+  }
+  // whip tail streaks near the top/bottom of the arc
+  px(g, cx + 30, cy - 62, 26, 6, 'rgba(255, 234, 140, 0.9)');
+  px(g, cx + 30, cy + 56, 26, 6, 'rgba(255, 234, 140, 0.9)');
 }
 
 /** Blocky right-pointing chevron at the hero's feet, tinted per hero in the scene (mirrored for left). */
@@ -1782,10 +1901,16 @@ export function buildTextures(scene: Phaser.Scene, season: SeasonId, layout: Lay
   canvasTexture(scene, TEX.shock, 140, 140, drawShock);
   canvasTexture(scene, TEX.peach, HERO_TEX_W, HERO_TEX_H, (g) => drawHeroArt(g, 'peach'));
   canvasTexture(scene, TEX.daisy, HERO_TEX_W, HERO_TEX_H, (g) => drawHeroArt(g, 'daisy'));
+  canvasTexture(scene, TEX.bowser, HERO_TEX_W, HERO_TEX_H, (g) => drawHeroArt(g, 'bowser'));
+  canvasTexture(scene, TEX.waluigi, HERO_TEX_W, HERO_TEX_H, (g) => drawHeroArt(g, 'waluigi'));
   canvasTexture(scene, TEX.wand, 36, 44, drawWand);
   canvasTexture(scene, TEX.heart, 36, 32, drawHeart);
   canvasTexture(scene, TEX.hammer, 96, 80, drawHammer);
   canvasTexture(scene, TEX.flowerShock, 140, 140, drawFlowerShock);
+  canvasTexture(scene, TEX.flower, 48, 64, drawFireFlower);
+  canvasTexture(scene, TEX.fireball, 36, 32, drawFireball);
+  canvasTexture(scene, TEX.racket, 56, 84, drawRacket);
+  canvasTexture(scene, TEX.racketArc, 160, 160, drawRacketArc);
   canvasTexture(scene, TEX.cue, 18, 15, drawFacingCue);
   canvasTexture(scene, TEX.zzz, 16, 16, drawZzz);
   buildWeatherTextures(scene);

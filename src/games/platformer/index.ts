@@ -504,14 +504,16 @@ function createBrawlGame(ctx: MinigameContext): MinigameInstance {
 export const platformerGame: MinigameDefinition = {
   id: 'platformer',
   title: 'Block Bros. Brawl',
-  tagline: 'Four heroes vs. turtles, shiitake, shy Boo ghosts and the rare Bob-omb — in all four seasons',
+  tagline: 'Six heroes vs. turtles, shiitake, shy Boo ghosts and the rare Bob-omb — in all four seasons',
   description:
-    "Pick any two different heroes: Mario swings a fast sword, Luigi's power glove bonks hard, Peach fires her Heart Wand from afar and Daisy smashes with her Flower Hammer. Bonk turtles and shiitake, swat flying Boo ghosts (bop one and it turns shy!), and watch for the rare Bob-omb: smack it before its 5-second fuse burns out to defuse it for 50 points, but if it blows, its blast hurts heroes and enemies alike — so back away! Don't stand still too long — after 2.5 s without moving or jumping you get sleepy (Zzz) and your attacks fizzle, so move or jump to wake up! Every round rolls a fresh arena and a season: spring blossoms, summer sun, autumn leaves or winter snow. Score more points than your buddy to win the crown.",
+    "Pick any two different heroes: Mario swings a fast sword, Luigi's power glove bonks hard, Peach fires her Heart Wand from afar, Daisy smashes with her Flower Hammer, Bowser spits heavy fireballs from his Fire Flower and Waluigi pokes from long range with his Racket. Bonk turtles and shiitake, swat flying Boo ghosts (bop one and it turns shy!), and watch for the rare Bob-omb: smack it before its 5-second fuse burns out to defuse it for 50 points, but if it blows, its blast hurts heroes and enemies alike — so back away! Don't stand still too long — after 2.5 s without moving or jumping you get sleepy (Zzz) and your attacks fizzle, so move or jump to wake up! Every round rolls a fresh arena and a season: spring blossoms, summer sun, autumn leaves or winter snow. Score more points than your buddy to win the crown.",
   controls: {
     mario: { move: 'Move', jump: 'Jump', attack: 'Sword' },
     luigi: { move: 'Move', jump: 'Jump', attack: 'Power Glove' },
     peach: { move: 'Move', jump: 'Jump', attack: 'Heart Wand' },
     daisy: { move: 'Move', jump: 'Jump', attack: 'Flower Hammer' },
+    bowser: { move: 'Move', jump: 'Jump', attack: 'Fire Flower' },
+    waluigi: { move: 'Move', jump: 'Jump', attack: 'Racket' },
   },
   create: createBrawlGame,
 };

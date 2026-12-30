@@ -246,7 +246,7 @@ export interface WeaponSpec {
   knockbackX: number;
   knockbackY: number;
   staggerMs: number;
-  /** Present only for projectile weapons (Peach's Heart Wand). */
+  /** Present only for projectile weapons (Peach's Heart Wand, Bowser's Fire Flower). */
   projectile?: ProjectileSpec;
 }
 
@@ -257,6 +257,16 @@ export const HEART_PROJECTILE: ProjectileSpec = {
   height: 30,
   spawnOffsetX: 30,
   spawnOffsetY: 62,
+};
+
+/** Bowser's Fire Flower: a slower, heavier, shorter-range fireball than Peach's heart. */
+export const FIREBALL_PROJECTILE: ProjectileSpec = {
+  speed: 520,
+  lifetimeMs: 650,
+  width: 32,
+  height: 28,
+  spawnOffsetX: 34,
+  spawnOffsetY: 64,
 };
 
 export const WEAPONS: Record<PlayerId, WeaponSpec> = {
@@ -275,6 +285,19 @@ export const WEAPONS: Record<PlayerId, WeaponSpec> = {
     projectile: HEART_PROJECTILE,
   },
   daisy: { name: 'Flower Hammer', kind: 'melee', cooldownMs: 650, activeMs: 190, reach: 108, damage: 2, knockbackX: 480, knockbackY: -320, staggerMs: 400 },
+  bowser: {
+    name: 'Fire Flower',
+    kind: 'projectile',
+    cooldownMs: 650,
+    activeMs: 190,
+    reach: FIREBALL_PROJECTILE.speed * (FIREBALL_PROJECTILE.lifetimeMs / 1000),
+    damage: 2,
+    knockbackX: 380,
+    knockbackY: -260,
+    staggerMs: 300,
+    projectile: FIREBALL_PROJECTILE,
+  },
+  waluigi: { name: 'Racket', kind: 'melee', cooldownMs: 340, activeMs: 150, reach: 122, damage: 1, knockbackX: 300, knockbackY: -220, staggerMs: 200 },
 };
 
 // ---------------------------------------------------------------- held weapons & facing cue
@@ -307,6 +330,8 @@ export const HELD_WEAPONS: Record<PlayerId, HeldWeaponSpec> = {
   luigi: { gripFromCenterX: 0, gripFromCenterY: 16, restGripX: 44, restGripY: -46, restAngleDeg: 8, restScale: 0.64, attackAnimMs: 327, sleepyDroopDeg: 28, swayDeg: 2.5, phaseMs: 700 },
   peach: { gripFromCenterX: 0, gripFromCenterY: 18, restGripX: 36, restGripY: -56, restAngleDeg: 10, restScale: 0.95, attackAnimMs: 273, sleepyDroopDeg: 46, swayDeg: 4, phaseMs: 1400 },
   daisy: { gripFromCenterX: 0, gripFromCenterY: 32, restGripX: 46, restGripY: -44, restAngleDeg: 26, restScale: 0.68, attackAnimMs: 345, sleepyDroopDeg: 24, swayDeg: 3.5, phaseMs: 2100 },
+  bowser: { gripFromCenterX: 0, gripFromCenterY: 24, restGripX: 46, restGripY: -48, restAngleDeg: 8, restScale: 0.86, attackAnimMs: 345, sleepyDroopDeg: 40, swayDeg: 3.5, phaseMs: 2800 },
+  waluigi: { gripFromCenterX: 0, gripFromCenterY: 30, restGripX: 40, restGripY: -46, restAngleDeg: 16, restScale: 0.78, attackAnimMs: 273, sleepyDroopDeg: 34, swayDeg: 5, phaseMs: 3500 },
 };
 
 export interface HeldPoseInput {
@@ -359,6 +384,14 @@ const ATTACK_KEYS: Record<PlayerId, [AttackKey, AttackKey]> = {
   daisy: [
     { t: 0.18, gx: 44, gy: -64, angleDeg: -96, scale: 0.82 },
     { t: 0.55, gx: 50, gy: -40, angleDeg: 96, scale: 0.92 },
+  ],
+  bowser: [
+    { t: 0.18, gx: 34, gy: -64, angleDeg: -16, scale: 0.92 },
+    { t: 0.55, gx: 54, gy: -58, angleDeg: 14, scale: 1.0 },
+  ],
+  waluigi: [
+    { t: 0.18, gx: 22, gy: -66, angleDeg: -62, scale: 0.8 },
+    { t: 0.55, gx: 74, gy: -52, angleDeg: 72, scale: 0.95 },
   ],
 };
 
@@ -430,7 +463,7 @@ export function heldWeaponPose(hero: PlayerId, dir: Facing, input: HeldPoseInput
 /** Ground facing cue (blocky hero-coloured chevron at the feet): offset from the player's feet, facing right. */
 export const FACING_CUE = { offsetX: 38, offsetY: -8 } as const;
 
-/** A straight-flying projectile (Peach's heart): position, velocity and age. */
+/** A straight-flying hero projectile (Peach's heart, Bowser's fireball): position, velocity and age. */
 export interface ProjectileState {
   x: number;
   y: number;
@@ -439,7 +472,7 @@ export interface ProjectileState {
   ageMs: number;
 }
 
-/** Spawns a projectile from the player's body rectangle at chest height, flying straight along `facing`. */
+/** Spawns a projectile from the player's body rectangle in front of the body, flying straight along `facing`. */
 export function spawnProjectile(body: Rect, facing: Facing, spec: ProjectileSpec): ProjectileState {
   return {
     x: body.x + body.w / 2 + facing * spec.spawnOffsetX,
@@ -473,7 +506,7 @@ export function projectileRect(x: number, y: number, spec: ProjectileSpec): Rect
   return { x: x - spec.width / 2, y: y - spec.height / 2, w: spec.width, h: spec.height };
 }
 
-/** Fills a 4-key hero map with the same value (zero-fill for inactive heroes, score/hp maps, etc.). */
+/** Fills a hero map (every PlayerId) with the same value (zero-fill for inactive heroes, score/hp maps, etc.). */
 export function heroMap(value = 0): Record<PlayerId, number> {
   const map = {} as Record<PlayerId, number>;
   for (const id of PLAYER_IDS) map[id] = value;
@@ -946,7 +979,7 @@ export function sideInput(held: { has(code: string): boolean }, side: ControlSid
   };
 }
 
-/** Resolves all four heroes' actions: left keys drive `leftHero`, right keys drive `rightHero`, inactive heroes get nothing. */
+/** Resolves every hero's actions: left keys drive `leftHero`, right keys drive `rightHero`, inactive heroes get nothing. */
 export function heroInput(held: { has(code: string): boolean }, roster: HeroRoster): Record<PlayerId, SideInput> {
   const none: SideInput = { left: false, right: false, jump: false, attack: false };
   const sides = getSides(roster);
@@ -1079,7 +1112,7 @@ export function isFinalTenSeconds(ms: number): boolean {
   return ms > 0 && ms <= 10_000;
 }
 
-/** Initial HUD snapshot: all four hero keys present, active heroes at full HP, inactive heroes zeroed. */
+/** Initial HUD snapshot: all hero keys present, active heroes at full HP, inactive heroes zeroed. */
 export function initialHud(durationSec: number, roster: HeroRoster): HudState {
   const active = new Set<PlayerId>([roster.leftHero, roster.rightHero]);
   const hp = heroMap(0);
