@@ -119,9 +119,23 @@ const D_CHIP = 100;
 const D_BANNER_DIM = 118;
 const D_BANNER = 120;
 
-const HERO_TEXT_COLOR: Record<PlayerId, string> = { mario: '#ff8f8f', luigi: '#9be59a', peach: '#ffb0dc', daisy: '#ffd27a' };
-const HERO_NUM: Record<PlayerId, number> = { mario: 0xe53935, luigi: 0x2e9e3e, peach: 0xff86c2, daisy: 0xffb52e };
-const CONFETTI_COLORS = [0xff86c2, 0xffd23f, 0x7fe0ff, 0x9be07a, 0xffffff, 0xff9a4a];
+const HERO_TEXT_COLOR: Record<PlayerId, string> = {
+  mario: '#ff8f8f',
+  luigi: '#9be59a',
+  peach: '#ffb0dc',
+  daisy: '#ffd27a',
+  bowser: '#ffb36b',
+  waluigi: '#c9a8ff',
+};
+const HERO_NUM: Record<PlayerId, number> = {
+  mario: 0xe53935,
+  luigi: 0x2e9e3e,
+  peach: 0xff86c2,
+  daisy: 0xffb52e,
+  bowser: 0xe8812c,
+  waluigi: 0x9d6bff,
+};
+const CONFETTI_COLORS = [0xff86c2, 0xffd23f, 0x7fe0ff, 0x9be07a, 0xffffff, 0xff9a4a, 0x9d6bff, 0xe8812c];
 const SURFACE_SCALE = 0.9;
 
 export interface GoldMountainConfig {

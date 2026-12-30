@@ -292,6 +292,9 @@ function createGoldMountainGame(ctx: MinigameContext): MinigameInstance {
 
   function bootSnapshot(phase: 'booting' | 'destroyed'): GoldMountainBootSnapshot {
     const timeLimitMs = TIME_LIMITS_MS[config.difficulty];
+    const bootHearts = heroMap(0);
+    bootHearts[config.leftHero] = MAX_HP;
+    bootHearts[config.rightHero] = MAX_HP;
     return {
       phase,
       paused,
@@ -309,8 +312,8 @@ function createGoldMountainGame(ctx: MinigameContext): MinigameInstance {
       wins: heroMap(0),
       totalPoints: heroMap(0),
       roundPoints: heroMap(0),
-      hp: { mario: 0, luigi: 0, peach: 0, daisy: 0, [config.leftHero]: MAX_HP, [config.rightHero]: MAX_HP } as Record<PlayerId, number>,
-      maxHp: { mario: 0, luigi: 0, peach: 0, daisy: 0, [config.leftHero]: MAX_HP, [config.rightHero]: MAX_HP } as Record<PlayerId, number>,
+      hp: bootHearts,
+      maxHp: { ...bootHearts },
       matchWinner: null,
       lastRoundReason: '',
       roundHistory: [],
@@ -507,14 +510,16 @@ const HERO_CONTROLS: Record<PlayerId, { move: string; jump: string; attack: stri
   luigi: { move: 'Drive', jump: '', attack: '' },
   peach: { move: 'Drive', jump: '', attack: '' },
   daisy: { move: 'Drive', jump: '', attack: '' },
+  bowser: { move: 'Drive', jump: '', attack: '' },
+  waluigi: { move: 'Drive', jump: '', attack: '' },
 };
 
 export const goldMountainGame: MinigameDefinition = {
   id: 'gold-mountain',
   title: 'Gold Mountain',
-  tagline: 'Drive your car out of the 8×6 maze under Gold Mountain — best of three!',
+  tagline: 'Six heroes, six cars — drive out of the 8×6 maze under Gold Mountain — best of three!',
   description:
-    'Everyone has a car — even the pesky turtles! Grab the wheel and drive in four directions through the 8×6 mine-tunnel maze under Gold Mountain: steer around the rock walls, dodge the chasing turtle karts and reach one of the three green exit pipes on the top row to escape to the summit. Collect shiitake along the way for 10 points each, but watch out: a turtle that stays on your bumper for a moment costs a heart, and five lost hearts put you out of the race. No jumping — just drive, collect and survive; you have 5 hearts and a time limit each round, and first to win 2 rounds takes the match!',
+    'Everyone has a car — even the pesky turtles! Six heroes (Mario, Luigi, Peach, Daisy, Bowser and Waluigi) each bring their own ride — from Bowser’s spiked Shell Crusher to Waluigi’s Purple Racket. Grab the wheel and drive in four directions through the 8×6 mine-tunnel maze under Gold Mountain: steer around the rock walls, dodge the chasing turtle karts and reach one of the three green exit pipes on the top row to escape to the summit. Collect shiitake along the way for 10 points each, but watch out: a turtle that stays on your bumper for a moment costs a heart, and five lost hearts put you out of the race. No jumping — just drive, collect and survive; you have 5 hearts and a time limit each round, and first to win 2 rounds takes the match!',
   usesRoundLength: false,
   usesSeason: false,
   trustWinner: true,

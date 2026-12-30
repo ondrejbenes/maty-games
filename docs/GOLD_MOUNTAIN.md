@@ -17,9 +17,11 @@ directions through an **8×6 mine-tunnel maze** under a mountain, shown as a sid
 single 1280×720 screen (sky + summit road in the top 116 px, 48 grid cells below). The v2 redesign
 replaced the 4-level jump/hatch maze and photo car cutouts after user feedback: bigger maze, no jumping,
 all 3 exits on the top underground row, and small procedural side/rear/front car views with visible
-drivers. Code lives in `src/games/gold-mountain/` and owns everything inside the 16:9 mount; no engine
-code beyond the registry entry and its tests was touched (E4 metadata: `usesRoundLength: false`,
-`usesSeason: false`, `trustWinner: true`, `difficultyHints`, `sideKeys`, per-hero `controls`).
+drivers. Six heroes are selectable (Mario, Luigi, Peach, Daisy, **Bowser** and **Waluigi**), each with
+their own 3-view procedural car and baked driver. Code lives in `src/games/gold-mountain/` and owns
+everything inside the 16:9 mount; no engine code beyond the registry entry and its tests was touched
+(E4 metadata: `usesRoundLength: false`, `usesSeason: false`, `trustWinner: true`, `difficultyHints`,
+`sideKeys`, per-hero `controls` for all six heroes).
 
 ## Files
 
@@ -27,15 +29,15 @@ code beyond the registry entry and its tests was touched (E4 metadata: `usesRoun
 | --- | --- |
 | `index.ts` | `goldMountainGame: MinigameDefinition` (metadata above, Node-import-safe `create`), lazy Phaser + scene import, boot-failure fallback card + cache-busted chunk retry, Phaser 3.90 visibility-listener leak cleanup, dev-only `window.__goldMountainDebug` |
 | `rules.ts` | Pure constants + helpers: time limits/hints, the fixed 8×6 maze (`MAZE_H`/`MAZE_V`), lane geometry, `openMask`/`bfsDistances`/`shortestDirPath`/`shortestCellPath`/`firstStepTowards`/`nearestCell`, exits/pickups/starts/turtles, `validateMaze`, lane-locked `createWalker`/`pressWalkerDir`/`reverseWalker`/`stepWalker` (turn buffer, corner snap, wall stop, reversal), buffered fresh-press input `createTapBuffer`/`bufferTap`/`clearTapBuffer`/`stepBufferedWalker` (tap priority over held keys, post-tap held lock, TTL expiry), `viewForDir`/`facingForDir`/`walkerView`/`walkerFacing`, contact windup + turtle wait + pickup score helpers, `resolveRound`/`resolveRaceEnd`, best-of-three match (`applyRoundOutcome`, `isMatchDecided`, `decideMatchWinner`, `matchFinishReason`), HUD/input helpers (`SIDE_KEY_CODES`, `GAMEPLAY_KEY_CODES`, `keyToSideDir`, `pickDirFromHeld`, `INTRO_HINTS`, `winPips`, `roundChipText`) |
-| `rules.test.ts` | **86 pure tests**: time limits/hints, 8×6 maze structure/loops/dead ends, 3 top-row exits + BFS distances/paths, 22 pickups, turtle starts, `validateMaze()`, view/facing mapping, lane-locked walker (speed, wall stop, reversal, corner snap, turn buffer, diagonal fuzz), buffered fresh-press taps (QA repro with forward held, expiry, replacement, opposite reverse lock, late snap, clear, roll-to-wall), turtle BFS chase helpers, contact X/wait Y/pickups, round resolution + `resolveRaceEnd` timeout-vs-bothOut, best-of-three/tiebreaks/trustWinner, HUD/input/intro copy/`winPips` |
-| `art.ts` | Procedural canvas textures: 1280×720 two-layer maze background `gm-bg` (sky, snow peak + Gold Mountain sign board, summit road, solid rock with strata/ore/lanterns/timber supports, carved 8×6 corridor network, checkered start line + coloured start pads) and `gm-fg` (outer frame/road lip), green warp pipe, shiitake, FX (sparkle/star/smoke/flame/glow/ring/confetti/pips), **4 heroes × 3 views** (`side` 80×38, `rear`/`front` 48×46) and **3 turtle karts × 3 views**, each with a visible driver baked into the sprite |
+| `rules.test.ts` | **91 pure tests**: time limits/hints, 8×6 maze structure/loops/dead ends, 3 top-row exits + BFS distances/paths, 22 pickups, turtle starts, `validateMaze()`, view/facing mapping, lane-locked walker (speed, wall stop, reversal, corner snap, turn buffer, diagonal fuzz), buffered fresh-press taps (QA repro with forward held, expiry, replacement, opposite reverse lock, late snap, clear, roll-to-wall), turtle BFS chase helpers, contact X/wait Y/pickups, round resolution + `resolveRaceEnd` timeout-vs-bothOut, best-of-three/tiebreaks/trustWinner, HUD/input/intro copy/`winPips`, **six-hero roster & 3-view car metadata** (6 heroes = `PLAYER_IDS`, 18 unique `gm-car-<hero>-<view>` keys, side 80×38 / rear+front 48×46 dims inside lanes, `goldMountainGame.controls` Drive for all 6, `heroMap`/`initialHud`/swapped Bowser+Waluigi sides) |
+| `art.ts` | Procedural canvas textures: 1280×720 two-layer maze background `gm-bg` (sky, snow peak + Gold Mountain sign board, summit road, solid rock with strata/ore/lanterns/timber supports, carved 8×6 corridor network, checkered start line + coloured start pads) and `gm-fg` (outer frame/road lip), green warp pipe, shiitake, FX (sparkle/star/smoke/flame/glow/ring/confetti/pips), **6 heroes × 3 views** (`side` 80×38, `rear`/`front` 48×46 = 18 textures incl. Bowser and Waluigi) and **3 turtle karts × 3 views**, each with a visible driver baked into the sprite; exports `CAR_HEROES`, `CAR_VIEWS`, `CAR_VIEW_KEYS`, `CAR_VIEW_DIMS` |
 | `scene.ts` | `GoldMountainScene` (Phaser.Scene): round/match state machine, capture-phase 8-code input, lane-locked players via `stepWalker`, BFS turtle chasers via `firstStepTowards` + `stepWalker(choose)`, contact windups / WAIT / recoil / OUT, pickups, exits, surface pop + confetti, telegraphs, in-canvas UI/HUD push, debug methods |
 | `sfx.ts` | Try/catch-guarded WebAudio synth SFX (pickup, engine start, turn blip, alarm, thud, wait over, warp, round win, out, neutral, match fanfare, tick, time up) |
 
-Hero cars and turtle karts are **procedural pixel art** generated at runtime in `art.ts`; no
-`/sprites/cars/*.png` requests are made during play (the four photo cutouts stay in
-`public/sprites/cars/` as visual reference/inspiration only — see its README). No new dependencies,
-no external network, no audio files.
+Hero cars (6 heroes × 3 views = 18 textures) and turtle karts are **procedural pixel art** generated
+at runtime in `art.ts`; no `/sprites/cars/*.png` requests are made during play (the legacy four photo
+cutouts stay in `public/sprites/cars/` as visual reference/inspiration only — see its README). No new
+dependencies, no external network, no audio files.
 
 ## Lobby metadata & controls
 
@@ -49,7 +51,7 @@ sideKeys: {
   left:  { move: 'W A S D',    jump: '', attack: '' },
   right: { move: '← ↑ ↓ →',   jump: '', attack: '' },
 },
-controls: { mario: { move: 'Drive', jump: '', attack: '' }, luigi: {...}, peach: {...}, daisy: {...} },
+controls: { mario: { move: 'Drive', jump: '', attack: '' }, luigi: {...}, peach: {...}, daisy: {...}, bowser: {...}, waluigi: {...} },
 ```
 
 - Selecting Gold Mountain hides ROUND LENGTH and SEASON (no gap; DIFFICULTY, both hero rows, hint and
@@ -64,8 +66,9 @@ controls: { mario: { move: 'Drive', jump: '', attack: '' }, luigi: {...}, peach:
   numpad key; `P`/`Escape` are engine-only (never read or prevented here). While active, `keydown`
   ignores `ctrlKey`/`metaKey`/`altKey` chords and `preventDefault()`s the eight mapped codes. Held keys
   are ordered newest-first (`pickDirFromHeld`), cleared on scene pause, window blur, and shutdown. Any
-  of the 12 ordered rosters works: characters, HP, points and nameplates follow the hero; keys, start
-  cells and P1/P2 tags follow the side.
+  of the 30 ordered rosters (6 heroes) works: characters, HP, points and nameplates follow the hero;
+  keys, start cells and P1/P2 tags follow the side. Swapped Bowser/Waluigi, auto-swap picks, Play
+  Again and round resets all keep cars, chip/nameplate colours and HUD panels in sync.
 
 ## Difficulty, scoring & best-of-three rules
 
@@ -113,7 +116,7 @@ controls: { mario: { move: 'Drive', jump: '', attack: '' }, luigi: {...}, peach:
   on points 90–70`; level → `Draw — levels on rounds and points`. Match ends at 2 round wins (early,
   e.g. 2–0 after two rounds) or after round 3 (never a 4th round).
 - **HUD (`ctx.updateHud`):** `timeLeftMs` = full limit during `intro`, race countdown during `race`,
-  `0` during `roundEnd`/`matchEnd`; `score` = cumulative total shiitake across the match (4-key map,
+  `0` during `roundEnd`/`matchEnd`; `score` = cumulative total shiitake across the match (6-key map,
   inactive heroes 0); `hp`/`maxHp` = current-round hearts (5 max, inactive 0; out car = 0). Pushed from
   `create()` (`initialHud`) and every frame.
 
@@ -241,10 +244,13 @@ Three evil turtle karts (`TURTLE_STARTS`) chase heroes along the maze passages:
 
 ## Art, layout & customization
 
-- **Hero cars — 4 heroes × 3 procedural views** (`art.ts`, no photo cutouts loaded in game):
+- **Hero cars — 6 heroes × 3 procedural views = 18 textures** (`art.ts`, no photo cutouts loaded in
+  game; `CAR_HEROES` = `PLAYER_IDS`, `CAR_VIEWS = ['side','rear','front']`, `CAR_VIEW_DIMS`):
   - `side`: 80×38 px, canonical right-facing; flipped horizontally for left movement. **`rear`** and
     **`front`**: 48×46 px, symmetric. Wheels/bumper/body sit inside the lane corridor so nothing is
-    clipped.
+    clipped (side height 38 ≤ 58 px lane, tall width 48 ≤ 62 px lane). Anchors: side cockpit hole
+    `(24..57, 7..27)` with 14×14 driver grid at `(26,0)` 2 px cells (Waluigi at `(26,1)`); rear/front
+    driver split bust/head above the body (`drawRearDriver` at `cx=24`; front grid at `(10,0)`).
   - **Mario:** blue/red low racer with yellow cockpit + red nose/wing; driver cyan cap with M, face
     and red shirt visible in the cockpit. Rear shows the back of the cyan cap (white emblem) + red
     shoulders; front shows the M-capped face above the blue/red nose.
@@ -261,6 +267,37 @@ Three evil turtle karts (`TURTLE_STARTS`) chase heroes along the maze passages:
     door plate; driver brown bob + gold/orange crown + orange dress. Rear shows brown bob/crown, orange
     shoulders, red seat, checker band, tail lights; front shows face/crown above the checker hood
     band, red stripe, chrome grille and `106`-plate door.
+  - **Bowser — "Shell Crusher":** hulking green spiked-shell muscle/monster car. Side (80×38): green
+    shell roof over the rear half with cream rim, dark-green hex plates and three big cream spikes
+    (stepped pixel spikes), orange/red muscle body with red flame stripes, green wing stub with red
+    membrane, chunky orange hood with red flame badge, two stacked curved cream horns pointing
+    forward, angry red-brow yellow headlight slit, cream/gold windshield, gold/black 8 px wheels and
+    gold bumper; driver Bowser grid (orange blocky head, cream horns, red mane/brows, cream muzzle
+    with white teeth, eyes, green collar) sits in the shell cockpit. Rear (48×46): spread dark-green
+    wings with cream claw tips and orange/red membrane, five big cream shell spikes radiating around
+    a large green shell with cream rim + plates, chunky orange chassis with red stripe, Bowser seen
+    from behind (orange head, red mane ridge, cream horns, green spiked collar with cream rim/studs),
+    gold wheels/bumper. Front (48×46): green shell fender shoulders with cream rims + spikes, flanking
+    cream horns, angry red-brow headlights (yellow lens/glint), toothy black grille with cream fangs,
+    orange body with red flame hood accents, gold bumper, cream/gold windshield pillars, Bowser face
+    above the hood.
+  - **Waluigi — "Purple Racket":** long, low sleek purple/violet roadster with yellow/gold accents.
+    Side (80×38): tennis-racket rear wing (gold hoop + criss-cross strings + purple/gold handle),
+    pointed swept-up tail with gold tip, long low purple body (top y 25 vs 23 for the others) with
+    gold stripe, pointed wedge nose with gold rake teeth, yellow **Γ** (inverted-L) decal on the door,
+    tennis-ball yellow hood ornament, gold windshield frame, black/gold 6.5 px wheels; driver Waluigi
+    grid (purple cap with yellow Γ, pale long face, pink nose, black mustache, pointy pale ears,
+    purple shirt with yellow trim) sits 1 px lower in the long cabin. Rear (48×46): pointed swept tail
+    fins with gold tips, low purple chassis with yellow stripe + small Γ tabs, tennis-ball yellow
+    round tail lights, gold-rimmed racket-shaped rear vent with strings, Waluigi from behind (purple
+    cap with yellow Γ, pointy pale ears, black sideburns, pale neck, purple shirt with yellow collar
+    trim), black/gold wheels, gold bumper with dark inlays. Front (48×46): gold-framed racket wing
+    tips on struts, low purple body, raised centre pointed-nose ridge, yellow Γ hood marks, round
+    gold-rimmed racket grille with criss-cross strings, tennis-ball yellow round headlights, gold rake
+    bumper with dark tine gaps, purple/gold pillars, Waluigi face above the hood.
+  - **Colours in scene:** `HERO_TEXT_COLOR`/`HERO_NUM` cover all 6 heroes (Bowser orange
+    `#ffb36b`/`0xe8812c`, Waluigi violet `#c9a8ff`/`0x9d6bff`, matching `PLAYERS` colours); confetti
+    palette includes both. Nameplates/chips/HUD/floater tints use these tables and `PLAYERS[hero].name`.
   - Every driver is **baked into its car sprite** (not a separate overlay) and `driverVisible` stays
     true in snapshots; drivers bob gently and the car wiggles/flashes on contact, blinks with
     i-frames, turns grey with smoke/flames when OUT, and pops out at the exit's surface x on escape.
@@ -353,15 +390,20 @@ against this hero), `touchingExit`, `driverVisible`), `turtles` (`id`, `name`, `
 ## Registry & tests
 
 - `src/engine/registry.ts` registers `platformerGame`, `littleHousesGame`, `goldMountainGame` (in that
-  order; Brawl stays default). `src/engine/registry.test.ts` expects three games and four Gold
-  Mountain tests: metadata/no round length/no season/trusted winner, 4-way drive side keys + Drive
-  controls with no jump/attack, one lobby row per side + hint, difficulty hints + `ROUND COMPLETE ·
-  HARD` kicker.
-- `npm test`: **272 tests** — 38 `config.test.ts` + 13 `registry.test.ts` (engine 51),
-  88 `platformer/rules.test.ts`, 47 `little-houses/rules.test.ts`, **86**
-  `gold-mountain/rules.test.ts`. `npm run typecheck` clean; `npm run build` succeeds (only the usual
-  Phaser chunk-size warning). `dist/` grep for `__goldMountainDebug|__minigameDebug|__platformerDebug|
-  __littleHousesDebug|setEnemyFuse` = 0 matches.
+  order; Brawl stays default). `src/engine/registry.test.ts` expects three games and Gold Mountain
+  metadata tests: metadata/no round length/no season/trusted winner, 4-way drive side keys + Drive
+  controls with no jump/attack for all six heroes, one lobby row per side + hint, difficulty hints +
+  `ROUND COMPLETE · HARD` kicker.
+- **Gold Mountain suite: 91/91 tests** (`npx vitest run src/games/gold-mountain`) — up from 86 with 5
+  new six-hero tests (6-hero/PLAYER_IDS roster, 18 unique side/rear/front texture keys, documented
+  dims inside lanes, `goldMountainGame.controls` Drive for all 6 + tagline/description, swapped
+  Bowser/Waluigi roster/HUD helpers). Earlier v2 run was 272 tests overall (engine 51 + platformer 88
+  + little-houses 47 + GM 86); the full-suite total now changes under the parallel E5 six-hero engine
+  and other-game agents, who own their suites. `gold-mountain` has zero `tsc --noEmit` errors; full
+  `npm run build` was not re-run for GM-6 while other games/engine were mid-update (dev-server QA
+  only, port 5228). `dist/` grep for
+  `__goldMountainDebug|__minigameDebug|__platformerDebug|__littleHousesDebug|setEnemyFuse` = 0 matches
+  from the previous v2 build.
 
 ## QA evidence (Playwright headless Chromium, `--enable-gpu --use-angle=gl`, dev :5215 / preview :4216)
 
@@ -381,7 +423,7 @@ against this hero), `touchingExit`, `driverVisible`), `turtles` (`id`, `name`, `
   at 4-way-ish junction: placeP1 `(3,3)`, hold `D` then `W` before the centre → arrives `(4,3)` and
   turns up (`rear`, y decreasing). P2 arrows: `←` from start drives left (view side facing −1),
   ArrowUp/ArrowDown drive rear/front; P2 `ArrowRight` from blocked start does not move. No jump keys
-  exist; P1 stays on grid lanes. All 4 heroes × side right / side left / rear / front captured in
+  exist; P1 stays on grid lanes. All 4 original heroes × side right / side left / rear / front captured in
   `b9-cars-contact.png` (playwright crops; `b9-view-*.png`), with drivers visible in every view.
 - **Real-key exits/pickups:** P1 real `A` from start collected pickup `p21` (+10, HUD/roundPts update);
   top non-exit cell `(1,0)` idle stayed `race` with `touchingExit: false`; P2 real `ArrowUp` from
@@ -485,6 +527,64 @@ updates `heldOrder`.
 - `npm run typecheck` clean; `npm test` **272/272**; `npm run build` OK; dist grep for all five
   debug/system identifiers = 0.
 
+## GM-6 — Bowser & Waluigi added (six heroes)
+
+- **Roster/records:** every Gold Mountain `Record<PlayerId, ...>` and table now covers `bowser` and
+  `waluigi`: `art.ts` (`CAR_HEROES`, `DRIVER_ART`, `drawRearDriver`, `SIDE_DRAW`/`REAR_DRAW`/
+  `FRONT_DRAW` + 6 new draw functions), `scene.ts` (`HERO_TEXT_COLOR`, `HERO_NUM`, confetti), `index.ts`
+  (`HERO_CONTROLS` six × `{ move: 'Drive', jump: '', attack: '' }`, boot snapshot hearts via
+  `heroMap(0)` then active sides, tagline/description mention six heroes). `rules.ts` needed no code
+  change: `heroMap`/`buildHud`/`initialHud` already iterate `PLAYER_IDS`, and `sideHero`/`heroSide` are
+  roster-driven. Driving rules, maze, turtles, pickups, exits and best-of-three are untouched.
+- **Cars:** Bowser **"Shell Crusher"** (green spiked shell with cream rim/hex plates, cream horns,
+  orange/red muscle body, red flame accents, gold/black wheels, angry headlights) and Waluigi
+  **"Purple Racket"** (low long purple roadster, gold tennis-racket rear wing, pointed tail + rake
+  nose, yellow Γ decals, tennis-ball yellow details, racket grille, black/gold wheels). Both use the
+  existing `side` 80×38 (flips for left), `rear` 48×46 (up), `front` 48×46 (down) sizes and anchors;
+  drivers are baked into all 3 views (side grid at `(27,0)` Bowser / `(26,1)` Waluigi, rear bust at
+  `cx=24`, front grid at `(10,0)`). No `/sprites/cars` requests; all runtime canvas.
+- **Tests:** `gold-mountain/rules.test.ts` now 91 tests, all passing; 2 HUD tests updated from 4 to 6
+  hero keys (`bowser: 0`, `waluigi: 0` inactive); 5 new tests in `six-hero roster & 3-view car
+  metadata` cover 6-hero `PLAYER_IDS`/`CAR_HEROES`, 18 unique `gm-car-<hero>-<view>` keys, 3-view dims
+  inside lanes, 6-hero Drive controls + metadata + tagline/description, and swapped Bowser/Waluigi
+  sides in `sideHero`/`heroSide`/`heroMap`/`initialHud`.
+- **Browser QA (Playwright headless Chromium `--enable-gpu --use-angle=gl`, own Vite dev port :5228,
+  `--bypass-lock`; stopped after):** 0 console errors/warnings and 0 failed/404 requests (only Vite
+  connect debug logs); 0 sprite/car image requests.
+  - **Lobby:** Gold Mountain selected with Bowser (P1 left) + Waluigi (P2 right) → cards `BOWSER / P1 ·
+    LEFT KEYS / W A S D / Drive` and `WALUIGI / P2 · RIGHT KEYS / ← ↑ ↓ → / Drive`, hint synced,
+    tagline `Six heroes, six cars — …` and six-hero description visible, 6×2 hero radios. Swapped
+    lobby Waluigi P1 / Bowser P2 also selects correctly (`gm6-lobby.png`, `gm6-lobby-swapped.png`).
+  - **Views (real keys + crop inspection):** Bowser side right at start `(568,653) facing +1`; real
+    `A` moving left `x≈520` `view side, facing -1` (flipped) then stops at left wall `(1,5)` collecting
+    p21 (+10); real `W` rear at `(1,4) y≈624` → stops `(1,4) y=559 view rear`; real `S` front → stops
+    `(1,5) view front`; real `D` side right moving `x≈321` → stops `(4,5)`. Waluigi: real
+    `ArrowUp` rear from `(4,3)` → stops `(4,2) y=371 view rear`; real `ArrowDown` front → stops
+    `(4,4) y=559 view front`; real `ArrowRight` side right moving `x≈323` → stops `(3,4)` (p17 +10);
+    real `ArrowLeft` side left moving `x≈661` → stops `(1,5) view side facing -1`. All drivers
+    `driverVisible: true`; clean crops show Bowser (orange head, red brows/mane, cream horns/muzzle,
+    shell/spikes) and Waluigi (purple Γ cap, pale face, pink nose, black mustache, pointy ears,
+    racket/Γ/tennis-ball details) in every view. Screenshots: `gm6-race-start.png`,
+    `gm6-start-p1-bowser.png`, `gm6-start-p2-waluigi.png`, `gm6-clean-bowser-side.png`,
+    `gm6-clean-bowser-rear.png`, `gm6-clean-bowser-front.png`, `gm6-clean-waluigi-side.png`,
+    `gm6-clean-waluigi-rear.png`, `gm6-clean-waluigi-front.png`, `gm6-bowser-side-left.png`,
+    `gm6-waluigi-side-right.png` (plus `-full` captures).
+  - **Driving/pickup/exit, round reset & trustWinner:** Round 1 Bowser real-key `A` pickup p21 (+10) +
+    real `W` into `EXIT 1` from `(0,1)` → `roundEnd` escape `Bowser escaped Gold Mountain!`
+    (`gm6-round1-bowser-escape.png`); round totals 20–20 (pickups p21/p17/p4 along the way). Round 2
+    Waluigi real `ArrowLeft` pickup p21 (+10) + 5 debug pickups (`p1..p5`) → 60 round points, then
+    Bowser `enterExit('pipe-mid')` escape; results `WINNER: BOWSER`,
+    `Best of 3: Bowser wins 2–0 (20–80 pts)` (trusted winner with fewer points), kicker
+    `ROUND COMPLETE · NORMAL`, cards Bowser 20 / Waluigi 80 with 5/5 hearts (`gm6-results-trustwinner.png`).
+    Play Again → round 1 intro/race, wins 0–0, totals 0–0, 5 HP each, 22 pickups uncollected, start
+    positions `(3,5)` side right / `(4,5)` side left; Quit removes `__goldMountainDebug` and returns
+    to lobby. Round 2 reset verified earlier via race start positions.
+  - **Swapped sides:** Waluigi left / Bowser right start at `(568,653) side +1` / `(712,653) side -1`
+    with chip/nameplate/HUD colours (violet/orange) and flipped Bowser car crop
+    (`gm6-swapped-p2-bowser.png`); Bowser real `ArrowLeft` drives left + collects p21 (+10); Waluigi
+    real `W` from `(0,1)` into `EXIT 1` → `Waluigi escaped Gold Mountain!`; round 2 resets swapped
+    positions/wins (`gm6-swapped-start.png`, `gm6-swapped-waluigi-escape.png`).
+
 ## Deviations, shortcuts & known limitations
 
 - **v2 grid maze replaces the v1 jump/hatch levels:** movement is strictly lane-centre to lane-centre
@@ -499,11 +599,13 @@ updates `heldOrder`.
   contact is centre distance ≤ 30 px (car/turtle sprites may visually overlap a bit more). Turtles
   cannot jump, collect, exit, or be harmed; there are no per-turtle melee attacks.
 - **Cars are smaller in v2 by design:** side 80×38 px, rear/front 48×46 px, inside 58/62 px corridors
-  — fully visible with no slab clipping and no separate driver overlay. Photo cutouts in
-  `public/sprites/cars/` are retained only as inspiration/reference and are not loaded at runtime
-  (`/sprites/cars/*.png` requests = 0). Drivers in side/front views are bilaterally symmetric blocky
-  busts facing the viewer rather than full profile art; side views flip horizontally for left (so
-  the `106` plate mirrors when driving left, like the v1 cutouts mirrored decals).
+  — fully visible with no slab clipping and no separate driver overlay. All six heroes' cars (incl.
+  Bowser's spikes/horns and Waluigi's racket wing) stay inside the 80×38 / 48×46 canvases. Photo
+  cutouts in `public/sprites/cars/` are retained only as inspiration/reference and are not loaded at
+  runtime (`/sprites/cars/*.png` requests = 0). Drivers in side/front views are bilaterally
+  symmetric blocky busts facing the viewer rather than full profile art; side views flip horizontally
+  for left (so Daisy's `106` plate mirrors, and Waluigi's Γ/racket + Bowser's shell/horns mirror when
+  driving left, like the v1 cutouts mirrored decals).
 - **Side/rear/front views switch immediately with the walker's movement direction; idle holds the last
   view.** Surface celebration always uses the hero's side view on the summit road (flipped by exit
   side). No camera zoom/turns.
@@ -521,3 +623,11 @@ updates `heldOrder`.
   art/scene/sfx/index updated), `src/engine/registry.test.ts`, `public/sprites/cars/README.md` and
   this doc were changed; README, AGENTS.md and ENGINE_CONTRACT.md were intentionally left untouched
   for the docs sync.
+- **GM-6 additions:** Bowser/Waluigi are drawn with the same 14×14 blocky driver grids and side/rear/
+  front canvases as the original four, so their cars are stylized pixel-art monster/roadster sprites
+  (Bowser's shell plates/spikes and Waluigi's tennis-ball details are tiny at 1:1; QA crops were
+  zoomed 4× with nearest-neighbour for inspection). GM-6 browser QA ran on dev :5228 only
+  (`--bypass-lock`); prod preview/build was not re-run while parallel agents updated engine/other
+  games, and full `npm run typecheck` / `npm test` still reflect their in-progress files. Bowser and
+  Waluigi use the same gold/black wheel style (`wheel()` gained an optional `rim` parameter); the
+  `HERO_NUM`/`HERO_TEXT_COLOR` values match the E5 engine `PLAYERS` colours (`#e8812c` / `#9d6bff`).

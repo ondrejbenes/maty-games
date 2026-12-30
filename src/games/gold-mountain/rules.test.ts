@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { PLAYER_IDS } from '../../engine/config';
 import type { PlayerId } from '../../engine/types';
+import {
+  CAR_HEROES,
+  CAR_SIDE_H,
+  CAR_SIDE_W,
+  CAR_TALL_H,
+  CAR_TALL_W,
+  CAR_VIEWS,
+  CAR_VIEW_DIMS,
+  CAR_VIEW_KEYS,
+  TEX,
+} from './art';
+import { goldMountainGame } from './index';
 import {
   CAR_SPEED,
   CELL_H,
@@ -60,6 +73,7 @@ import {
   facingForDir,
   firstEscape,
   firstStepTowards,
+  heroMap,
   heroSide,
   initialHud,
   initialMatchState,
@@ -1319,7 +1333,7 @@ describe('Gold Mountain v2 — HUD, input & intro copy', () => {
     expect(buildHud(roster, { ...base, phase: 'matchEnd' }).timeLeftMs).toBe(0);
   });
 
-  it('HUD maps cumulative points and current HP onto the active heroes only (4 keys, inactive 0)', () => {
+  it('HUD maps cumulative points and current HP onto the active heroes only (6 keys, inactive 0)', () => {
     const hud = buildHud(roster, {
       phase: 'race',
       timeLimitMs: 60000,
@@ -1329,18 +1343,18 @@ describe('Gold Mountain v2 — HUD, input & intro copy', () => {
     });
     expect(hud).toEqual({
       timeLeftMs: 1000,
-      score: { mario: 0, luigi: 0, peach: 50, daisy: 20 },
-      hp: { mario: 0, luigi: 0, peach: 0, daisy: 4 },
-      maxHp: { mario: 0, luigi: 0, peach: 5, daisy: 5 },
+      score: { mario: 0, luigi: 0, peach: 50, daisy: 20, bowser: 0, waluigi: 0 },
+      hp: { mario: 0, luigi: 0, peach: 0, daisy: 4, bowser: 0, waluigi: 0 },
+      maxHp: { mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 },
     });
   });
 
   it('initialHud shows the difficulty limit with full hearts and zero score', () => {
     const hud = initialHud(roster, 'hard');
     expect(hud.timeLeftMs).toBe(60000);
-    expect(hud.score).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
-    expect(hud.hp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5 });
-    expect(hud.maxHp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5 });
+    expect(hud.score).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(hud.hp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 });
+    expect(hud.maxHp).toEqual({ mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 });
   });
 
   it('sideHero / heroSide follow the roster sides (auto-swap safe)', () => {
@@ -1405,5 +1419,76 @@ describe('Gold Mountain v2 — HUD, input & intro copy', () => {
     expect(winPips(Number.NaN)).toEqual([false, false]);
     expect(winPips(1, 3)).toEqual([true, false, false]);
     expect(winPips(0, 0)).toEqual([]);
+  });
+});
+
+describe('Gold Mountain — six-hero roster & 3-view car metadata', () => {
+  it('has 6 heroes (mario, luigi, peach, daisy, bowser, waluigi) matching PLAYER_IDS', () => {
+    expect(PLAYER_IDS).toEqual(['mario', 'luigi', 'peach', 'daisy', 'bowser', 'waluigi']);
+    expect(CAR_HEROES).toEqual(PLAYER_IDS);
+    expect(new Set(CAR_HEROES).size).toBe(6);
+    expect(CAR_HEROES).toContain('bowser');
+    expect(CAR_HEROES).toContain('waluigi');
+  });
+
+  it('builds unique side/rear/front textures for every hero (18 keys)', () => {
+    expect(CAR_VIEWS).toEqual(['side', 'rear', 'front']);
+    expect(CAR_VIEW_KEYS).toHaveLength(18);
+    expect(new Set(CAR_VIEW_KEYS).size).toBe(18);
+    for (const hero of CAR_HEROES) {
+      expect(CAR_VIEWS.map((view) => TEX.car(hero, view))).toEqual([
+        `gm-car-${hero}-side`,
+        `gm-car-${hero}-rear`,
+        `gm-car-${hero}-front`,
+      ]);
+      for (const view of CAR_VIEWS) expect(CAR_VIEW_KEYS).toContain(TEX.car(hero, view));
+    }
+    expect(TEX.car('bowser', 'side')).toBe('gm-car-bowser-side');
+    expect(TEX.car('waluigi', 'front')).toBe('gm-car-waluigi-front');
+  });
+
+  it('keeps the documented 3-view sizes (side 80x38, rear/front 48x46) inside the 58/62 px lanes', () => {
+    expect(CAR_VIEW_DIMS).toEqual({ side: { w: 80, h: 38 }, rear: { w: 48, h: 46 }, front: { w: 48, h: 46 } });
+    expect([CAR_SIDE_W, CAR_SIDE_H, CAR_TALL_W, CAR_TALL_H]).toEqual([80, 38, 48, 46]);
+    expect(CAR_VIEW_DIMS.side.h).toBeLessThanOrEqual(LANE_HALF * 2);
+    expect(CAR_VIEW_DIMS.rear.w).toBeLessThanOrEqual(V_LANE_HALF * 2);
+    expect(CAR_VIEW_DIMS.front.w).toBeLessThanOrEqual(V_LANE_HALF * 2);
+    for (const view of CAR_VIEWS) {
+      const dims = CAR_VIEW_DIMS[view];
+      expect(dims.w).toBeGreaterThan(0);
+      expect(dims.h).toBeGreaterThan(0);
+    }
+  });
+
+  it('gives every hero Drive controls with no jump/attack and keeps Gold Mountain metadata', () => {
+    const controls = goldMountainGame.controls;
+    expect(Object.keys(controls).sort()).toEqual([...PLAYER_IDS].sort());
+    expect(Object.keys(controls)).toHaveLength(6);
+    for (const hero of PLAYER_IDS) expect(controls[hero]).toEqual({ move: 'Drive', jump: '', attack: '' });
+    expect(goldMountainGame.usesRoundLength).toBe(false);
+    expect(goldMountainGame.usesSeason).toBe(false);
+    expect(goldMountainGame.trustWinner).toBe(true);
+    expect(goldMountainGame.tagline).toContain('Six heroes');
+    expect(goldMountainGame.description).toContain('Six heroes');
+    expect(goldMountainGame.description).toContain('Bowser');
+    expect(goldMountainGame.description).toContain('Waluigi');
+  });
+
+  it('handles bowser/waluigi on either side (swapped roster) in roster/HUD helpers', () => {
+    const swapped = { leftHero: 'waluigi' as PlayerId, rightHero: 'bowser' as PlayerId };
+    expect(sideHero(swapped, 'left')).toBe('waluigi');
+    expect(sideHero(swapped, 'right')).toBe('bowser');
+    expect(heroSide(swapped, 'bowser')).toBe('right');
+    expect(heroSide(swapped, 'waluigi')).toBe('left');
+    expect(heroSide(swapped, 'mario')).toBeNull();
+    const map = heroMap(0);
+    expect(Object.keys(map).sort()).toEqual([...PLAYER_IDS].sort());
+    expect(map.bowser).toBe(0);
+    expect(map.waluigi).toBe(0);
+    const hud = initialHud(swapped, 'normal');
+    expect(hud.timeLeftMs).toBe(80000);
+    expect(hud.score).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(hud.hp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 5, waluigi: 5 });
+    expect(hud.maxHp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 5, waluigi: 5 });
   });
 });

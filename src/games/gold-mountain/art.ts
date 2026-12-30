@@ -54,12 +54,17 @@ export const PIPE_TEX_W = 56;
 export const PIPE_TEX_H = 48;
 export const PIP_SIZE = 11;
 
-/** Handy for tests/debug: every gameplay texture key is listed here. */
-export const CAR_VIEW_KEYS: string[] = ['mario', 'luigi', 'peach', 'daisy'].flatMap((hero) =>
-  (['side', 'rear', 'front'] as const).map((view) => TEX.car(hero as PlayerId, view)),
-);
-
-const HEROES: readonly PlayerId[] = ['mario', 'luigi', 'peach', 'daisy'];
+/** Every hero with a procedural 3-view car (6 heroes). */
+export const CAR_HEROES: readonly PlayerId[] = ['mario', 'luigi', 'peach', 'daisy', 'bowser', 'waluigi'];
+export const CAR_VIEWS: readonly ViewKind[] = ['side', 'rear', 'front'];
+/** Handy for tests/debug: every gameplay texture key is listed here (6 heroes × 3 views = 18). */
+export const CAR_VIEW_KEYS: string[] = CAR_HEROES.flatMap((hero) => CAR_VIEWS.map((view) => TEX.car(hero, view)));
+/** Car texture dimensions per view (side 80×38, rear/front 48×46). */
+export const CAR_VIEW_DIMS: Record<ViewKind, { w: number; h: number }> = {
+  side: { w: CAR_SIDE_W, h: CAR_SIDE_H },
+  rear: { w: CAR_TALL_W, h: CAR_TALL_H },
+  front: { w: CAR_TALL_W, h: CAR_TALL_H },
+};
 
 const K = '#141018';
 const WHEEL_TIRE = '#1c1a22';
@@ -115,11 +120,23 @@ function shade(color: number, amount: number): string {
   return `#${((1 << 24) | (f(r) << 16) | (f(g) << 8) | f(b)).toString(16).slice(1)}`;
 }
 
-function wheel(g: Ctx, cx: number, cy: number, r: number, hub = WHEEL_HUB): void {
+function wheel(g: Ctx, cx: number, cy: number, r: number, hub = WHEEL_HUB, rim = WHEEL_RIM): void {
   outlinedCircle(g, cx, cy, r, WHEEL_TIRE, K, 1.4);
-  circle(g, cx, cy, r * 0.62, WHEEL_RIM);
+  circle(g, cx, cy, r * 0.62, rim);
   circle(g, cx, cy, r * 0.36, hub);
   px(g, cx - 1, cy - 1, 2, 2, K);
+}
+
+/** Stepped pixel spike pointing up from `baseY` (top of the shell), outlined. */
+function spike(g: Ctx, cx: number, baseY: number, w: number, h: number, color: string, outline = K): void {
+  for (let i = 0; i < h; i += 1) {
+    const half = Math.max(0.5, (w / 2) * (1 - i / h));
+    const x = Math.round(cx - half);
+    const ww = Math.max(1, Math.round(half * 2));
+    const y = baseY - i - 1;
+    px(g, x - 1, y, ww + 2, 1, outline);
+    px(g, x, y, ww, 1, color);
+  }
 }
 
 // ---------------------------------------------------------------- blocky driver busts (14x14, 2 px cells)
@@ -201,6 +218,44 @@ const DRIVER_ART: Record<PlayerId, { palette: Record<string, string>; rows: stri
       '.OOOOOOOOOOOO.',
     ],
   },
+  bowser: {
+    palette: { H: '#e8812c', h: '#a84f16', Y: '#ffe6a8', y: '#d9b56a', R: '#d32f2f', r: '#8f1d1d', W: '#ffffff', E: '#141018', K: '#141018', G: '#3fa34a', g: '#246b2e' },
+    rows: [
+      '..YY.RRRR.YY..',
+      '.YYY.RRRR.YYY.',
+      '.YYHHHHHHHHYY.',
+      '..HHHHHHHHHH..',
+      '..HRRHHHHRRH..',
+      '..HWWHHHHWWH..',
+      '..HEEHHHHEEH..',
+      '..HHHHHHHHHH..',
+      '..HYYYYYYYYH..',
+      '.HYYYYYYYYYYH.',
+      '.YYYKYYYYKYYY.',
+      '..YYWWWWWWYY..',
+      '..GGGGGGGGGG..',
+      '.GGGGGggGGGGG.',
+    ],
+  },
+  waluigi: {
+    palette: { P: '#6a3fc2', p: '#3f2484', L: '#9d6bff', Y: '#ffd23f', S: '#f0dacb', s: '#cfae9c', N: '#ff8fa3', E: '#141018', K: '#141018' },
+    rows: [
+      '....PPPPPP....',
+      '...PPLPPPPp...',
+      '..PPPPPPPPPP..',
+      '..PPYYYYPPPP..',
+      '..PPYPPPPPPP..',
+      '..pppppppppp..',
+      '.sSSSSSSSSSSs.',
+      '.SSKKSSSSKKSS.',
+      '.SSESSSSSSESS.',
+      '.SSSSSNNSSSSS.',
+      '..SKKKKKKKKS..',
+      '...SSSSSSSS...',
+      '..PPPPPPPPPP..',
+      '.PPPPPppPPPPP.',
+    ],
+  },
 };
 
 function drawDriverGrid(g: Ctx, hero: PlayerId, x: number, y: number, cell = 2): void {
@@ -214,14 +269,28 @@ function drawDriverGrid(g: Ctx, hero: PlayerId, x: number, y: number, cell = 2):
   });
 }
 
-/** Back of the driver's head/hat/crown + shoulders (rear view, 20 px wide, top at y). */
+/** Back of the driver's head/hat/crown/shell + shoulders (rear view, 20 px wide, top at y). */
 function drawRearDriver(g: Ctx, hero: PlayerId, cx: number, top: number): void {
-  const shirt = hero === 'mario' ? '#d32f2f' : hero === 'luigi' ? '#2e9e3e' : hero === 'peach' ? '#ff86c2' : '#ff9a2e';
-  const shirtDark = hero === 'mario' ? '#8f1d1d' : hero === 'luigi' ? '#1d6b29' : hero === 'peach' ? '#c94c84' : '#c96a12';
+  const shirt =
+    hero === 'mario' ? '#d32f2f' : hero === 'luigi' ? '#2e9e3e' : hero === 'peach' ? '#ff86c2' : hero === 'daisy' ? '#ff9a2e' : hero === 'bowser' ? '#3fa34a' : '#6a3fc2';
+  const shirtDark =
+    hero === 'mario' ? '#8f1d1d' : hero === 'luigi' ? '#1d6b29' : hero === 'peach' ? '#c94c84' : hero === 'daisy' ? '#c96a12' : hero === 'bowser' ? '#246b2e' : '#3f2484';
   // shoulders / torso
   box(g, cx - 10, top + 19, 20, 9, shirt);
   px(g, cx - 10, top + 26, 20, 2, shirtDark);
-  px(g, cx - 3, top + 19, 6, 3, '#ffcf9e');
+  if (hero === 'bowser') {
+    // green spiked shell collar: cream rim + studs over green shoulders
+    px(g, cx - 10, top + 21, 20, 2, '#ffe6a8');
+    px(g, cx - 8, top + 24, 3, 3, '#ffe6a8');
+    px(g, cx + 5, top + 24, 3, 3, '#ffe6a8');
+    px(g, cx - 1, top + 23, 2, 2, '#246b2e');
+  } else if (hero === 'waluigi') {
+    // yellow collar trim + dark shirt centre
+    px(g, cx - 10, top + 20, 20, 2, '#ffd23f');
+    px(g, cx - 2, top + 22, 4, 6, '#3f2484');
+  } else {
+    px(g, cx - 3, top + 19, 6, 3, '#ffcf9e');
+  }
   // hair / neck
   if (hero === 'mario' || hero === 'luigi') {
     px(g, cx - 7, top + 13, 14, 4, K);
@@ -238,7 +307,7 @@ function drawRearDriver(g: Ctx, hero: PlayerId, cx: number, top: number): void {
     px(g, cx - 7, top + 0, 2, 2, '#ffd23f');
     px(g, cx + 5, top + 0, 2, 2, '#ffd23f');
     px(g, cx - 1, top - 1, 2, 2, '#ffd23f');
-  } else {
+  } else if (hero === 'daisy') {
     box(g, cx - 9, top + 8, 18, 9, '#8a5a2b');
     px(g, cx - 9, top + 14, 18, 3, '#633f1c');
     px(g, cx - 1, top + 15, 2, 4, '#ffd9bd');
@@ -249,6 +318,43 @@ function drawRearDriver(g: Ctx, hero: PlayerId, cx: number, top: number): void {
     px(g, cx - 7, top + 0, 2, 2, '#ffd23f');
     px(g, cx + 5, top + 0, 2, 2, '#ffd23f');
     px(g, cx - 1, top - 1, 2, 2, '#ffd23f');
+  } else if (hero === 'bowser') {
+    // back of orange head: cream horns, red mane ridge, orange ears
+    box(g, cx - 9, top + 3, 18, 14, '#e8812c');
+    px(g, cx - 9, top + 3, 18, 2, '#ffb05a');
+    px(g, cx - 11, top + 1, 4, 7, K);
+    px(g, cx - 10, top + 2, 2, 5, '#ffe6a8');
+    px(g, cx + 7, top + 1, 4, 7, K);
+    px(g, cx + 8, top + 2, 2, 5, '#ffe6a8');
+    // red mane crest running down the back of the head
+    px(g, cx - 2, top + 0, 4, 3, '#8f1d1d');
+    px(g, cx - 2, top + 1, 4, 12, '#d32f2f');
+    px(g, cx - 1, top + 2, 2, 8, '#ff6a4a');
+    px(g, cx - 3, top + 5, 1, 3, '#8f1d1d');
+    px(g, cx + 2, top + 5, 1, 3, '#8f1d1d');
+    px(g, cx - 7, top + 12, 5, 5, '#a84f16');
+    px(g, cx + 2, top + 12, 5, 5, '#a84f16');
+    px(g, cx - 1, top + 16, 2, 4, '#ffe6a8');
+  } else {
+    // Waluigi: purple cap back with yellow Γ, pointy pale ears, pale neck
+    box(g, cx - 9, top + 6, 18, 11, '#f0dacb');
+    px(g, cx - 9, top + 13, 18, 3, '#cfae9c');
+    px(g, cx - 1, top + 16, 2, 4, '#f0dacb');
+    // pointy ears sticking out either side
+    box(g, cx - 12, top + 7, 3, 6, '#f0dacb');
+    px(g, cx - 12, top + 6, 2, 2, '#f0dacb');
+    box(g, cx + 9, top + 7, 3, 6, '#f0dacb');
+    px(g, cx + 10, top + 6, 2, 2, '#f0dacb');
+    // cap dome + dark band
+    box(g, cx - 8, top + 1, 16, 7, '#6a3fc2');
+    px(g, cx - 6, top + 1, 12, 2, '#9d6bff');
+    px(g, cx - 8, top + 7, 16, 2, '#3f2484');
+    // yellow Γ (inverted L) emblem on the back of the cap
+    px(g, cx - 3, top + 3, 6, 2, '#ffd23f');
+    px(g, cx - 3, top + 3, 2, 5, '#ffd23f');
+    // black sideburn wisps
+    px(g, cx - 7, top + 12, 2, 4, K);
+    px(g, cx + 5, top + 12, 2, 4, K);
   }
   if (hero === 'mario') {
     // cyan cap dome with dark band, seen from behind
@@ -441,6 +547,178 @@ function drawDaisySide(g: Ctx): void {
   // wheels red hubs
   sideWheels(g, '#e53935');
 }
+
+function drawBowserSide(g: Ctx): void {
+  const GREEN = '#3fa34a';
+  const GDARK = '#246b2e';
+  const GLIGHT = '#7bd66b';
+  const CREAM = '#ffe6a8';
+  const CREAM_D = '#d9b56a';
+  const ORANGE = '#e8812c';
+  const ODARK = '#a84f16';
+  const OLIGHT = '#ffb05a';
+  const RED = '#d32f2f';
+  const RDARK = '#8f1d1d';
+  // rear exhaust flame + stub
+  px(g, 0, 29, 4, 4, K);
+  px(g, 1, 30, 4, 3, '#ff8a2a');
+  px(g, 2, 31, 3, 2, '#ffe066');
+  px(g, 4, 32, 4, 3, CHROME_DARK);
+  // green wing stub behind the shell
+  box(g, 2, 12, 8, 14, GDARK);
+  px(g, 3, 13, 5, 4, RED);
+  px(g, 3, 18, 5, 4, RDARK);
+  box(g, 2, 9, 4, 4, CREAM);
+  box(g, 6, 8, 4, 4, CREAM);
+  // hulking orange/red muscle body
+  box(g, 4, 23, 71, 12, ORANGE);
+  px(g, 6, 23, 50, 2, OLIGHT);
+  px(g, 5, 32, 68, 3, ODARK);
+  // red flame stripes along the rocker panel
+  px(g, 20, 29, 10, 3, RED);
+  px(g, 24, 27, 5, 2, RED);
+  px(g, 30, 29, 8, 3, RDARK);
+  px(g, 56, 28, 8, 3, RED);
+  px(g, 60, 26, 4, 2, RED);
+  // green shell roof over the rear half
+  box(g, 4, 12, 24, 15, GREEN);
+  px(g, 5, 18, 21, 8, GDARK);
+  box(g, 8, 6, 18, 9, GREEN);
+  px(g, 10, 7, 12, 2, GLIGHT);
+  // shell cream rim + plate pattern
+  px(g, 4, 24, 24, 3, CREAM);
+  px(g, 5, 27, 22, 1, CREAM_D);
+  for (const [x, y] of [
+    [9, 13],
+    [17, 11],
+    [22, 16],
+    [13, 19],
+  ] as const) {
+    px(g, x, y, 5, 4, GDARK);
+    px(g, x + 1, y, 2, 1, GLIGHT);
+  }
+  // big cream shell spikes
+  spike(g, 9, 8, 7, 7, CREAM);
+  spike(g, 16, 6, 8, 6, CREAM);
+  spike(g, 24, 7, 7, 7, CREAM);
+  // orange hood / nose block
+  box(g, 54, 20, 22, 15, ORANGE);
+  px(g, 56, 20, 17, 2, OLIGHT);
+  px(g, 55, 33, 20, 2, ODARK);
+  // red flame badge on the nose
+  px(g, 58, 27, 4, 5, RED);
+  px(g, 62, 25, 4, 7, '#ff6a2a');
+  px(g, 66, 27, 4, 5, RED);
+  // cream horns on the hood (two stacked curved horns pointing forward)
+  box(g, 61, 12, 9, 4, CREAM);
+  px(g, 64, 11, 8, 3, CREAM);
+  px(g, 70, 10, 6, 3, CREAM);
+  px(g, 75, 9, 4, 3, CREAM);
+  px(g, 66, 15, 8, 1, CREAM_D);
+  box(g, 63, 17, 11, 4, CREAM);
+  px(g, 68, 16, 8, 3, CREAM);
+  px(g, 74, 15, 5, 3, CREAM);
+  px(g, 77, 14, 2, 2, CREAM);
+  px(g, 68, 20, 8, 1, CREAM_D);
+  // menacing headlight (angry red-brow slit)
+  box(g, 68, 23, 10, 6, '#1b1418');
+  px(g, 69, 23, 8, 2, RED);
+  px(g, 70, 25, 6, 2, '#ffe066');
+  px(g, 71, 25, 2, 2, '#fff6c2');
+  px(g, 75, 26, 3, 1, '#ff8a2a');
+  // gold/black bumper + skid bar
+  box(g, 74, 29, 6, 5, '#ffd23f');
+  px(g, 76, 31, 4, 1, K);
+  px(g, 2, 34, 6, 2, CHROME_DARK);
+  // cockpit hole (driver sits in the shell)
+  px(g, 26, 7, 30, 20, K);
+  px(g, 28, 9, 26, 17, '#261a22');
+  px(g, 24, 9, 3, 17, K);
+  px(g, 25, 10, 1, 15, CREAM_D);
+  // driver: Bowser
+  drawDriverGrid(g, 'bowser', 27, 0, 2);
+  // cream/gold windshield + green rim lip
+  box(g, 54, 7, 5, 20, '#ffd76a');
+  px(g, 56, 9, 2, 14, '#fff3c4');
+  px(g, 26, 26, 30, 2, K);
+  px(g, 27, 26, 28, 1, CREAM);
+  // gold/black wheels
+  wheel(g, 15, 30, 8, '#ffd23f', '#ffd23f');
+  wheel(g, 66, 30, 8, '#ffd23f', '#ffd23f');
+}
+
+function drawWaluigiSide(g: Ctx): void {
+  const PUR = '#6a3fc2';
+  const PUR_D = '#3f2484';
+  const PUR_L = '#9d6bff';
+  const GOLD = '#ffd23f';
+  const GOLD_D = '#c98f1a';
+  const BALL = '#dff04a';
+  // tennis racket rear wing: gold hoop + strings + handle
+  outlinedCircle(g, 10, 9, 7, PUR_D, K, 1.4);
+  circle(g, 10, 9, 5.4, '#3a2a6a');
+  for (const i of [-3, -1, 1, 3]) {
+    px(g, 10 + i, 4, 1, 10, GOLD);
+    px(g, 5, 9 + i, 10, 1, GOLD);
+  }
+  g.strokeStyle = GOLD;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(10, 9, 7, 0, Math.PI * 2);
+  g.stroke();
+  px(g, 8, 16, 4, 11, K);
+  px(g, 9, 16, 2, 10, PUR);
+  px(g, 9, 19, 2, 2, GOLD);
+  // pointed swept-up tail with gold tip
+  box(g, 2, 27, 8, 7, PUR);
+  px(g, 1, 29, 3, 4, PUR_L);
+  box(g, 3, 25, 5, 3, PUR);
+  box(g, 4, 22, 4, 3, PUR);
+  px(g, 5, 20, 3, 3, GOLD);
+  px(g, 0, 31, 2, 2, K);
+  // long low purple body
+  box(g, 6, 25, 67, 11, PUR);
+  px(g, 8, 25, 52, 2, PUR_L);
+  px(g, 7, 33, 64, 3, PUR_D);
+  // gold side stripe
+  px(g, 14, 31, 46, 2, GOLD);
+  px(g, 60, 31, 10, 2, GOLD_D);
+  // pointed wedge nose with rake teeth
+  box(g, 66, 22, 10, 13, PUR);
+  px(g, 68, 22, 7, 2, PUR_L);
+  box(g, 72, 26, 6, 5, PUR);
+  px(g, 73, 27, 5, 2, PUR_L);
+  px(g, 78, 28, 2, 2, GOLD);
+  box(g, 69, 33, 8, 3, GOLD_D);
+  px(g, 71, 35, 1, 3, K);
+  px(g, 74, 35, 1, 3, K);
+  px(g, 77, 35, 1, 2, K);
+  // yellow Γ (inverted L) decal on the door
+  px(g, 34, 26, 11, 3, K);
+  px(g, 34, 26, 3, 8, K);
+  px(g, 35, 27, 8, 1, GOLD);
+  px(g, 35, 27, 1, 5, GOLD);
+  // tennis-ball yellow hood ornament
+  outlinedCircle(g, 68, 23, 2.6, BALL);
+  px(g, 67, 22, 1, 2, '#ffffff');
+  px(g, 69, 24, 1, 1, '#ffffff');
+  // cockpit hole (long low cabin)
+  px(g, 24, 9, 32, 18, K);
+  px(g, 26, 11, 28, 15, '#241a38');
+  px(g, 22, 11, 4, 15, K);
+  px(g, 23, 12, 2, 13, PUR_L);
+  // driver: Waluigi (1 px lower for the sleek silhouette)
+  drawDriverGrid(g, 'waluigi', 26, 1, 2);
+  // gold windshield frame + purple rim
+  box(g, 53, 9, 5, 17, GOLD);
+  px(g, 55, 11, 2, 12, '#fff3c4');
+  px(g, 24, 25, 32, 2, K);
+  px(g, 25, 25, 30, 1, PUR_D);
+  px(g, 30, 25, 16, 1, GOLD);
+  // black/gold wheels
+  wheel(g, 16, 30, 6.5, '#141018', GOLD);
+  wheel(g, 64, 30, 6.5, '#141018', GOLD);
+}
 const DIGITS: Record<string, string[]> = {
   '1': ['.#.', '##.', '.#.', '.#.', '###'],
   '0': ['###', '#.#', '#.#', '#.#', '###'],
@@ -465,6 +743,8 @@ const SIDE_DRAW: Record<PlayerId, (g: Ctx) => void> = {
   luigi: drawLuigiSide,
   peach: drawPeachSide,
   daisy: drawDaisySide,
+  bowser: drawBowserSide,
+  waluigi: drawWaluigiSide,
 };
 
 // ---------------------------------------------------------------- hero cars: rear view (48x46)
@@ -694,17 +974,270 @@ function drawDaisyFront(g: Ctx): void {
   box(g, 6, 40, 36, 4, CHROME);
 }
 
+function drawBowserRear(g: Ctx): void {
+  const GREEN = '#3fa34a';
+  const GDARK = '#246b2e';
+  const GLIGHT = '#7bd66b';
+  const CREAM = '#ffe6a8';
+  const CREAM_D = '#d9b56a';
+  const ORANGE = '#e8812c';
+  const ODARK = '#a84f16';
+  const OLIGHT = '#ffb05a';
+  const GOLD = '#ffd23f';
+  // gold/black wheels
+  wheel(g, 7, 37, 7, GOLD, GOLD);
+  wheel(g, 41, 37, 7, GOLD, GOLD);
+  // spread wings behind the shell
+  box(g, 1, 9, 10, 15, GDARK);
+  box(g, 37, 9, 10, 15, GDARK);
+  px(g, 2, 10, 5, 3, ORANGE);
+  px(g, 2, 15, 5, 3, '#d32f2f');
+  px(g, 41, 10, 5, 3, ORANGE);
+  px(g, 41, 15, 5, 3, '#d32f2f');
+  px(g, 2, 20, 4, 2, OLIGHT);
+  px(g, 42, 20, 4, 2, OLIGHT);
+  box(g, 1, 6, 4, 5, CREAM);
+  box(g, 43, 6, 4, 5, CREAM);
+  // chunky rear chassis
+  box(g, 8, 27, 32, 12, ORANGE);
+  px(g, 10, 27, 28, 2, OLIGHT);
+  px(g, 9, 36, 30, 3, ODARK);
+  px(g, 10, 31, 28, 2, '#d32f2f');
+  // big green shell with cream rim + plates
+  outlinedCircle(g, 24, 27, 13, GREEN, K, 1.6);
+  px(g, 13, 33, 22, 4, CREAM);
+  px(g, 15, 37, 18, 2, CREAM_D);
+  for (const [dx, dy] of [
+    [-9, -4],
+    [-2, -8],
+    [5, -4],
+    [-11, 3],
+    [-4, 0],
+    [4, 0],
+    [10, 3],
+    [-7, 8],
+    [0, 5],
+    [7, 8],
+  ] as const) {
+    px(g, 24 + dx, 27 + dy, 5, 4, GDARK);
+    px(g, 25 + dx, 27 + dy, 2, 1, GLIGHT);
+  }
+  // bigger cream shell spikes radiating around the shell
+  spike(g, 24, 16, 10, 11, CREAM);
+  spike(g, 13, 21, 8, 8, CREAM);
+  spike(g, 35, 21, 8, 8, CREAM);
+  spike(g, 9, 30, 8, 8, CREAM);
+  spike(g, 39, 30, 8, 8, CREAM);
+  // driver seen from behind: orange head, red mane, cream horns, green spiked collar
+  drawRearDriver(g, 'bowser', 24, 1);
+  // gold bumper
+  box(g, 10, 40, 28, 3, GOLD);
+  px(g, 14, 41, 4, 1, K);
+  px(g, 22, 41, 4, 1, K);
+  px(g, 30, 41, 4, 1, K);
+}
+
+function drawWaluigiRear(g: Ctx): void {
+  const PUR = '#6a3fc2';
+  const PUR_D = '#3f2484';
+  const PUR_L = '#9d6bff';
+  const GOLD = '#ffd23f';
+  const GOLD_D = '#c98f1a';
+  const BALL = '#dff04a';
+  // black/gold wheels
+  wheel(g, 7, 37, 7, '#141018', GOLD);
+  wheel(g, 41, 37, 7, '#141018', GOLD);
+  // pointed swept tail fins with gold tips
+  box(g, 3, 21, 8, 13, PUR);
+  px(g, 1, 18, 4, 7, PUR);
+  px(g, 0, 16, 4, 4, GOLD);
+  px(g, 4, 23, 3, 8, PUR_L);
+  box(g, 37, 21, 8, 13, PUR);
+  px(g, 43, 18, 4, 7, PUR);
+  px(g, 44, 16, 4, 4, GOLD);
+  px(g, 41, 23, 3, 8, PUR_L);
+  // low sleek rear chassis
+  box(g, 8, 25, 32, 13, PUR);
+  px(g, 10, 25, 28, 2, PUR_L);
+  px(g, 9, 35, 30, 3, PUR_D);
+  // yellow stripe + Γ emblem tabs
+  px(g, 9, 32, 30, 2, GOLD);
+  px(g, 11, 29, 4, 2, GOLD);
+  px(g, 11, 29, 1, 3, GOLD);
+  px(g, 33, 29, 4, 2, GOLD);
+  px(g, 36, 29, 1, 3, GOLD);
+  // tennis-ball yellow round tail lights
+  outlinedCircle(g, 11, 27, 2.6, BALL);
+  outlinedCircle(g, 37, 27, 2.6, BALL);
+  px(g, 10, 26, 1, 2, '#ffffff');
+  px(g, 38, 28, 1, 1, '#ffffff');
+  // racket-shaped rear vent below the driver
+  outlinedCircle(g, 24, 34, 4.6, '#2a1f4a', GOLD, 1.4);
+  for (const i of [-2, 0, 2]) {
+    px(g, 24 + i, 30, 1, 8, GOLD);
+    px(g, 20, 34 + i, 9, 1, GOLD);
+  }
+  // driver from behind: purple cap with Γ, pointed pale ears, purple shirt
+  drawRearDriver(g, 'waluigi', 24, 1);
+  // gold bumper with black inlays
+  box(g, 7, 40, 34, 3, GOLD);
+  px(g, 12, 41, 4, 1, K);
+  px(g, 22, 41, 4, 1, K);
+  px(g, 32, 41, 4, 1, K);
+  px(g, 14, 42, 20, 1, GOLD_D);
+}
+
 const REAR_DRAW: Record<PlayerId, (g: Ctx) => void> = {
   mario: drawMarioRear,
   luigi: drawLuigiRear,
   peach: drawPeachRear,
   daisy: drawDaisyRear,
+  bowser: drawBowserRear,
+  waluigi: drawWaluigiRear,
 };
+
+function drawBowserFront(g: Ctx): void {
+  const GREEN = '#3fa34a';
+  const GDARK = '#246b2e';
+  const GLIGHT = '#7bd66b';
+  const CREAM = '#ffe6a8';
+  const CREAM_D = '#d9b56a';
+  const ORANGE = '#e8812c';
+  const ODARK = '#a84f16';
+  const OLIGHT = '#ffb05a';
+  const RED = '#d32f2f';
+  const GOLD = '#ffd23f';
+  // gold/black wheels
+  wheel(g, 7, 37, 7, GOLD, GOLD);
+  wheel(g, 41, 37, 7, GOLD, GOLD);
+  // green shell fender shoulders with cream spikes
+  box(g, 1, 14, 8, 16, GREEN);
+  box(g, 39, 14, 8, 16, GREEN);
+  px(g, 2, 16, 4, 10, GDARK);
+  px(g, 42, 16, 4, 10, GDARK);
+  px(g, 2, 17, 2, 4, GLIGHT);
+  px(g, 44, 17, 2, 4, GLIGHT);
+  px(g, 8, 17, 2, 12, CREAM);
+  px(g, 38, 17, 2, 12, CREAM);
+  spike(g, 5, 15, 8, 8, CREAM);
+  spike(g, 43, 15, 8, 8, CREAM);
+  // chunky orange body
+  box(g, 7, 25, 34, 15, ORANGE);
+  px(g, 9, 25, 30, 2, OLIGHT);
+  px(g, 8, 37, 32, 4, ODARK);
+  // red flame hood accents
+  px(g, 10, 28, 7, 2, RED);
+  px(g, 31, 28, 7, 2, RED);
+  px(g, 12, 32, 5, 2, '#ff6a2a');
+  px(g, 31, 32, 5, 2, '#ff6a2a');
+  // cream horns flanking the front
+  box(g, 6, 16, 4, 5, CREAM);
+  box(g, 3, 13, 5, 4, CREAM);
+  box(g, 1, 10, 4, 4, CREAM);
+  box(g, 1, 8, 3, 3, CREAM);
+  box(g, 38, 16, 4, 5, CREAM);
+  box(g, 40, 13, 5, 4, CREAM);
+  box(g, 43, 10, 4, 4, CREAM);
+  box(g, 44, 8, 3, 3, CREAM);
+  px(g, 3, 17, 4, 1, CREAM_D);
+  px(g, 41, 17, 4, 1, CREAM_D);
+  // menacing headlights (angry red-brow slits)
+  box(g, 8, 29, 9, 5, '#1b1418');
+  px(g, 9, 29, 7, 2, RED);
+  px(g, 10, 31, 5, 2, '#ffe066');
+  px(g, 11, 31, 2, 2, '#fff6c2');
+  px(g, 14, 32, 2, 1, '#ff8a2a');
+  box(g, 31, 29, 9, 5, '#1b1418');
+  px(g, 32, 29, 7, 2, RED);
+  px(g, 33, 31, 5, 2, '#ffe066');
+  px(g, 33, 31, 2, 2, '#fff6c2');
+  px(g, 36, 32, 2, 1, '#ff8a2a');
+  // toothy grille
+  box(g, 20, 29, 8, 7, '#2a1a1c');
+  px(g, 21, 29, 2, 2, CREAM);
+  px(g, 25, 29, 2, 2, CREAM);
+  px(g, 21, 34, 2, 1, CREAM);
+  px(g, 25, 34, 2, 1, CREAM);
+  // gold bumper with dark slots
+  box(g, 4, 39, 40, 4, GOLD);
+  px(g, 10, 40, 4, 2, K);
+  px(g, 22, 40, 4, 2, K);
+  px(g, 34, 40, 4, 2, K);
+  // windshield cream/gold pillars
+  box(g, 7, 15, 4, 12, '#ffd76a');
+  box(g, 37, 15, 4, 12, '#ffd76a');
+  // driver: Bowser face above the hood
+  drawDriverGrid(g, 'bowser', 10, 0, 2);
+  px(g, 11, 26, 26, 2, K);
+  px(g, 12, 26, 24, 1, OLIGHT);
+}
+
+function drawWaluigiFront(g: Ctx): void {
+  const PUR = '#6a3fc2';
+  const PUR_D = '#3f2484';
+  const PUR_L = '#9d6bff';
+  const GOLD = '#ffd23f';
+  const GOLD_D = '#c98f1a';
+  const BALL = '#dff04a';
+  // black/gold wheels
+  wheel(g, 7, 37, 7, '#141018', GOLD);
+  wheel(g, 41, 37, 7, '#141018', GOLD);
+  // gold-framed racket wing tips on struts
+  box(g, 1, 12, 7, 9, GOLD);
+  px(g, 2, 14, 5, 5, PUR);
+  px(g, 4, 21, 2, 7, GOLD_D);
+  box(g, 40, 12, 7, 9, GOLD);
+  px(g, 41, 14, 5, 5, PUR);
+  px(g, 42, 21, 2, 7, GOLD_D);
+  // low wide purple body
+  box(g, 6, 26, 36, 13, PUR);
+  px(g, 8, 26, 32, 2, PUR_L);
+  px(g, 7, 37, 34, 3, PUR_D);
+  // raised pointed nose ridge down the centre
+  box(g, 21, 21, 6, 8, PUR);
+  px(g, 23, 21, 2, 7, PUR_L);
+  // yellow Γ hood marks
+  px(g, 11, 29, 4, 2, GOLD);
+  px(g, 11, 29, 1, 4, GOLD);
+  px(g, 33, 29, 4, 2, GOLD);
+  px(g, 33, 29, 1, 4, GOLD);
+  // racket grille on the nose (gold rim + criss-cross strings)
+  outlinedCircle(g, 24, 34, 6, '#2a1f4a', GOLD, 1.6);
+  for (const i of [-3, -1, 1, 3]) {
+    px(g, 24 + i, 30, 1, 8, GOLD);
+    px(g, 20, 34 + i, 9, 1, GOLD);
+  }
+  // tennis-ball yellow round headlights
+  outlinedCircle(g, 10, 31, 3.4, BALL);
+  outlinedCircle(g, 38, 31, 3.4, BALL);
+  px(g, 9, 29, 1, 3, '#ffffff');
+  px(g, 11, 33, 1, 2, '#ffffff');
+  px(g, 37, 29, 1, 3, '#ffffff');
+  px(g, 39, 33, 1, 2, '#ffffff');
+  // gold rake bumper with dark tine gaps
+  box(g, 4, 39, 40, 4, GOLD);
+  px(g, 9, 40, 3, 2, K);
+  px(g, 17, 40, 3, 2, K);
+  px(g, 28, 40, 3, 2, K);
+  px(g, 36, 40, 3, 2, K);
+  // purple/gold windshield pillars
+  box(g, 7, 15, 4, 12, '#ffd23f');
+  box(g, 37, 15, 4, 12, '#ffd23f');
+  px(g, 8, 16, 2, 10, PUR_D);
+  px(g, 38, 16, 2, 10, PUR_D);
+  // driver: Waluigi face above the hood
+  drawDriverGrid(g, 'waluigi', 10, 0, 2);
+  px(g, 11, 26, 26, 2, K);
+  px(g, 12, 26, 24, 1, PUR_D);
+}
+
 const FRONT_DRAW: Record<PlayerId, (g: Ctx) => void> = {
   mario: drawMarioFront,
   luigi: drawLuigiFront,
   peach: drawPeachFront,
   daisy: drawDaisyFront,
+  bowser: drawBowserFront,
+  waluigi: drawWaluigiFront,
 };
 
 // ---------------------------------------------------------------- turtle karts (3 drivers x 3 views)
@@ -1362,10 +1895,10 @@ export function buildTextures(scene: Phaser.Scene): void {
   canvasTexture(scene, TEX.glow, 96, 96, (g) => drawGlow(g, 96, '255,220,120', 0.55));
   canvasTexture(scene, TEX.confetti, 8, 6, (g) => px(g, 0, 0, 8, 6, '#ffffff'));
   canvasTexture(scene, TEX.px, 4, 4, (g) => px(g, 0, 0, 4, 4, '#ffffff'));
-  for (const hero of HEROES) {
-    canvasTexture(scene, TEX.car(hero, 'side'), CAR_SIDE_W, CAR_SIDE_H, SIDE_DRAW[hero]);
-    canvasTexture(scene, TEX.car(hero, 'rear'), CAR_TALL_W, CAR_TALL_H, REAR_DRAW[hero]);
-    canvasTexture(scene, TEX.car(hero, 'front'), CAR_TALL_W, CAR_TALL_H, FRONT_DRAW[hero]);
+  for (const hero of CAR_HEROES) {
+    canvasTexture(scene, TEX.car(hero, 'side'), CAR_VIEW_DIMS.side.w, CAR_VIEW_DIMS.side.h, SIDE_DRAW[hero]);
+    canvasTexture(scene, TEX.car(hero, 'rear'), CAR_VIEW_DIMS.rear.w, CAR_VIEW_DIMS.rear.h, REAR_DRAW[hero]);
+    canvasTexture(scene, TEX.car(hero, 'front'), CAR_VIEW_DIMS.front.w, CAR_VIEW_DIMS.front.h, FRONT_DRAW[hero]);
   }
   TURTLE_STARTS.forEach((_, i) => {
     const p = turtlePalette(i);
