@@ -2,6 +2,7 @@ import type { MinigameDefinition } from './types';
 import { platformerGame } from '../games/platformer';
 import { littleHousesGame } from '../games/little-houses';
 import { goldMountainGame } from '../games/gold-mountain';
+import { mushroomHuntGame } from '../games/mushroom-hunt';
 
 /**
  * Registry of playable games. Adding a minigame:
@@ -39,3 +40,4 @@ export const registry = new MinigameRegistry();
 registry.register(platformerGame);
 registry.register(littleHousesGame);
 registry.register(goldMountainGame);
+registry.register(mushroomHuntGame);
