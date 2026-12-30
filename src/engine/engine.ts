@@ -8,6 +8,7 @@ import {
   buildDifficultyOptions,
   buildResultsKicker,
   formatTime,
+  gameUsesDifficulty,
   gameUsesRoundLength,
   gameUsesSeason,
   getControlRows,
@@ -100,7 +101,7 @@ const TEMPLATE = /* html */ `
               <legend>ROUND LENGTH</legend>
               <div class="opt-row opt-row-3" data-durations></div>
             </fieldset>
-            <fieldset class="opt-group">
+            <fieldset class="opt-group" data-difficulty-group>
               <legend>DIFFICULTY</legend>
               <div class="opt-row opt-row-3" data-difficulties></div>
             </fieldset>
@@ -110,11 +111,11 @@ const TEMPLATE = /* html */ `
             </fieldset>
             <fieldset class="opt-group opt-heroes">
               <legend>P1 · LEFT KEYS <span class="legend-keys" data-legend="left"></span></legend>
-              <div class="opt-row opt-row-4 opt-hero-row" data-left-heroes></div>
+              <div class="opt-row opt-row-6 opt-hero-row" data-left-heroes></div>
             </fieldset>
             <fieldset class="opt-group opt-heroes">
               <legend>P2 · RIGHT KEYS <span class="legend-keys" data-legend="right"></span></legend>
-              <div class="opt-row opt-row-4 opt-hero-row" data-right-heroes></div>
+              <div class="opt-row opt-row-6 opt-hero-row" data-right-heroes></div>
               <p class="opt-note" data-hero-hint></p>
             </fieldset>
             <p class="lobby-error" role="alert" data-lobby-error hidden></p>
@@ -259,6 +260,7 @@ export class MinigameEngine {
   private readonly gameDesc: HTMLElement;
   private readonly controls: HTMLElement;
   private readonly durationGroup: HTMLElement;
+  private readonly difficultyGroup: HTMLElement;
   private readonly seasonGroup: HTMLElement;
   private readonly legendKeys: Record<ControlSide, HTMLElement>;
   private readonly heroHint: HTMLElement;
@@ -298,6 +300,7 @@ export class MinigameEngine {
     this.gameDesc = this.q('[data-game-desc]');
     this.controls = this.q('[data-controls]');
     this.durationGroup = this.q('[data-duration-group]');
+    this.difficultyGroup = this.q('[data-difficulty-group]');
     this.seasonGroup = this.q('[data-season-group]');
     this.legendKeys = {
       left: this.q('[data-legend="left"]'),
@@ -476,6 +479,7 @@ export class MinigameEngine {
     this.gameTitle.textContent = game.title;
     this.gameDesc.textContent = game.description;
     this.durationGroup.hidden = !gameUsesRoundLength(game);
+    this.difficultyGroup.hidden = !gameUsesDifficulty(game);
     this.seasonGroup.hidden = !gameUsesSeason(game);
 
     const difficulties = this.q('[data-difficulties]');
@@ -831,6 +835,7 @@ export class MinigameEngine {
       this.config.season,
       gameUsesRoundLength(game),
       gameUsesSeason(game),
+      gameUsesDifficulty(game),
     );
     this.resultsTitle.textContent = winnerName ? `WINNER: ${winnerName.toUpperCase()}` : 'DRAW!';
     this.resultsSub.textContent = winnerName

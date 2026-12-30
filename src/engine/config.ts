@@ -12,13 +12,15 @@ import type {
   SideKeys,
 } from './types';
 
-export const PLAYER_IDS: readonly PlayerId[] = ['mario', 'luigi', 'peach', 'daisy'];
+export const PLAYER_IDS: readonly PlayerId[] = ['mario', 'luigi', 'peach', 'daisy', 'bowser', 'waluigi'];
 
 export const PLAYERS: Record<PlayerId, { name: string; color: string }> = {
   mario: { name: 'Mario', color: '#e53935' },
   luigi: { name: 'Luigi', color: '#2e9e3e' },
   peach: { name: 'Peach', color: '#ff86c2' },
   daisy: { name: 'Daisy', color: '#ffb52e' },
+  bowser: { name: 'Bowser', color: '#e8812c' },
+  waluigi: { name: 'Waluigi', color: '#9d6bff' },
 };
 
 export const DURATION_OPTIONS: readonly { value: DurationSec; label: string; hint: string }[] = [
@@ -108,6 +110,11 @@ export function gameUsesSeason(game?: Pick<MinigameDefinition, 'usesSeason'> | n
   return game?.usesSeason !== false;
 }
 
+/** Default true; a game opting out of difficulty gets the lobby field and kicker difficulty hidden. */
+export function gameUsesDifficulty(game?: Pick<MinigameDefinition, 'usesDifficulty'> | null): boolean {
+  return game?.usesDifficulty !== false;
+}
+
 /** Lobby difficulty options for the selected game, with per-game hint overrides applied over DIFFICULTY_OPTIONS. */
 export function buildDifficultyOptions(
   game?: Pick<MinigameDefinition, 'difficultyHints'> | null,
@@ -119,21 +126,24 @@ export function buildDifficultyOptions(
   }));
 }
 
-/** Results kicker: `ROUND COMPLETE · [<duration> · ]<difficulty>[ · <season>]`. */
+/** Results kicker: `ROUND COMPLETE · [<duration> · ][<difficulty> · ]<season>` (each part optional). */
 export function buildResultsKicker(
   durationSec: DurationSec,
   difficulty: Difficulty,
   season: SeasonSetting,
   usesRoundLength = true,
   usesSeason = true,
+  usesDifficulty = true,
 ): string {
   const parts = ['ROUND COMPLETE'];
   if (usesRoundLength) {
     const durationLabel = DURATION_OPTIONS.find((option) => option.value === durationSec)?.label;
     if (durationLabel) parts.push(durationLabel);
   }
-  const difficultyLabel = DIFFICULTY_OPTIONS.find((option) => option.value === difficulty)?.label;
-  if (difficultyLabel) parts.push(difficultyLabel);
+  if (usesDifficulty) {
+    const difficultyLabel = DIFFICULTY_OPTIONS.find((option) => option.value === difficulty)?.label;
+    if (difficultyLabel) parts.push(difficultyLabel);
+  }
   if (usesSeason) {
     const seasonLabel = season === 'random' ? 'RANDOM SEASON' : getSeasonLabel(season);
     if (seasonLabel) parts.push(seasonLabel);
@@ -147,6 +157,8 @@ export const SIDE_OPTIONS: readonly { value: PlayerId; label: string; hint: stri
   { value: 'luigi', label: 'LUIGI', hint: 'Power Glove' },
   { value: 'peach', label: 'PEACH', hint: 'Heart Wand' },
   { value: 'daisy', label: 'DAISY', hint: 'Flower Hammer' },
+  { value: 'bowser', label: 'BOWSER', hint: 'Fire Flower' },
+  { value: 'waluigi', label: 'WALUIGI', hint: 'Racket' },
 ];
 
 export const DEFAULT_CONFIG: Readonly<MatchConfig> = Object.freeze({

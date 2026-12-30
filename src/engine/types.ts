@@ -3,7 +3,7 @@
  * See docs/ENGINE_CONTRACT.md before changing anything in this file.
  */
 
-export type PlayerId = 'mario' | 'luigi' | 'peach' | 'daisy';
+export type PlayerId = 'mario' | 'luigi' | 'peach' | 'daisy' | 'bowser' | 'waluigi';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -113,6 +113,8 @@ export interface MinigameDefinition {
   usesRoundLength?: boolean;
   /** Default true. When false the lobby hides SEASON and the results kicker omits the season. */
   usesSeason?: boolean;
+  /** Default true. When false the lobby hides DIFFICULTY and the results kicker omits the difficulty. */
+  usesDifficulty?: boolean;
   /**
    * Default false. When true, `finish(result)` keeps `result.winner` if it is an active hero or `'draw'`
    * (e.g. best-of-three round wins); otherwise the score-derived winner is used.

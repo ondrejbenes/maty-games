@@ -13,6 +13,7 @@ import {
   buildDifficultyOptions,
   buildResultsKicker,
   formatTime,
+  gameUsesDifficulty,
   gameUsesRoundLength,
   gameUsesSeason,
   getActiveHeroes,
@@ -35,8 +36,15 @@ import {
 import { getWinner, makeResult, sanitizeResult } from './result';
 import type { HeroControls, HpMap, MinigameDefinition, PlayerId, Scores } from './types';
 
-const zeros = (): Scores => ({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
-const hps = (value: number): HpMap => ({ mario: value, luigi: value, peach: value, daisy: value });
+const zeros = (): Scores => ({ mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+const hps = (value: number): HpMap => ({
+  mario: value,
+  luigi: value,
+  peach: value,
+  daisy: value,
+  bowser: value,
+  waluigi: value,
+});
 
 describe('match config options', () => {
   it('offers exactly 1, 2 and 5 minute rounds with 2 minutes as default', () => {
@@ -58,7 +66,7 @@ describe('match config options', () => {
     expect(SEASON_OPTIONS.every((option) => option.hint.length > 0)).toBe(true);
   });
 
-  it('fixes keyboard sides and offers all four heroes for both sides', () => {
+  it('fixes keyboard sides and offers all six heroes for both sides', () => {
     expect(SIDE_KEYS).toEqual({
       left: { move: 'A / D', jump: 'W', attack: 'F' },
       right: { move: '← / →', jump: '↑', attack: 'Num 0' },
@@ -68,6 +76,16 @@ describe('match config options', () => {
       ['luigi', 'LUIGI'],
       ['peach', 'PEACH'],
       ['daisy', 'DAISY'],
+      ['bowser', 'BOWSER'],
+      ['waluigi', 'WALUIGI'],
+    ]);
+    expect(SIDE_OPTIONS.map((option) => option.hint)).toEqual([
+      'Sword',
+      'Power Glove',
+      'Heart Wand',
+      'Flower Hammer',
+      'Fire Flower',
+      'Racket',
     ]);
     expect(SIDE_OPTIONS.every((option) => option.hint.length > 0)).toBe(true);
     // right-side attack label stays Num 0
@@ -95,7 +113,9 @@ describe('match config options', () => {
       expect(isRightHero(id)).toBe(true);
     }
     expect(isPlayerId('MARIO')).toBe(false);
-    expect(isPlayerId('bowser')).toBe(false);
+    expect(isPlayerId('bowser')).toBe(true);
+    expect(isPlayerId('waluigi')).toBe(true);
+    expect(isPlayerId('yoshi')).toBe(false);
     expect(isPlayerId('')).toBe(false);
     expect(isLeftHero('')).toBe(false);
     expect(isLeftHero(undefined)).toBe(false);
@@ -108,9 +128,12 @@ describe('match config options', () => {
     expect(isValidRoster('peach', 'daisy')).toBe(true);
     expect(isValidRoster('daisy', 'peach')).toBe(true);
     expect(isValidRoster('luigi', 'peach')).toBe(true);
+    expect(isValidRoster('mario', 'bowser')).toBe(true);
+    expect(isValidRoster('waluigi', 'bowser')).toBe(true);
     expect(isValidRoster('mario', 'mario')).toBe(false);
     expect(isValidRoster('peach', 'peach')).toBe(false);
-    expect(isValidRoster('mario', 'bowser')).toBe(false);
+    expect(isValidRoster('bowser', 'bowser')).toBe(false);
+    expect(isValidRoster('mario', 'yoshi')).toBe(false);
     expect(isValidRoster(null, 'mario')).toBe(false);
   });
 
@@ -118,14 +141,17 @@ describe('match config options', () => {
     expect(DIFFICULTY_OPTIONS.map((option) => option.value)).toEqual(['easy', 'normal', 'hard']);
   });
 
-  it('has metadata and readable distinct colours for all four heroes', () => {
-    expect(PLAYER_IDS).toEqual(['mario', 'luigi', 'peach', 'daisy']);
+  it('has metadata and readable distinct colours for all six heroes', () => {
+    expect(PLAYER_IDS).toEqual(['mario', 'luigi', 'peach', 'daisy', 'bowser', 'waluigi']);
     expect(PLAYERS.mario).toEqual({ name: 'Mario', color: '#e53935' });
     expect(PLAYERS.luigi).toEqual({ name: 'Luigi', color: '#2e9e3e' });
     expect(PLAYERS.peach).toEqual({ name: 'Peach', color: '#ff86c2' });
     expect(PLAYERS.daisy).toEqual({ name: 'Daisy', color: '#ffb52e' });
-    expect(new Set(PLAYER_IDS.map((id) => PLAYERS[id].name)).size).toBe(4);
-    expect(new Set(PLAYER_IDS.map((id) => PLAYERS[id].color)).size).toBe(4);
+    expect(PLAYERS.bowser).toEqual({ name: 'Bowser', color: '#e8812c' });
+    expect(PLAYERS.waluigi).toEqual({ name: 'Waluigi', color: '#9d6bff' });
+    expect(new Set(PLAYER_IDS.map((id) => PLAYERS[id].name)).size).toBe(6);
+    expect(new Set(PLAYER_IDS.map((id) => PLAYERS[id].color)).size).toBe(6);
+    expect(Object.keys(PLAYERS).sort()).toEqual([...PLAYER_IDS].sort());
   });
 
   it('validates durations strictly', () => {
@@ -160,7 +186,7 @@ describe('season, side and hero helpers', () => {
 
   it('maps sides and heroes for every valid roster and returns null for inactive heroes', () => {
     const rosters = PLAYER_IDS.flatMap((left) => PLAYER_IDS.filter((right) => right !== left).map((right) => ({ leftHero: left, rightHero: right })));
-    expect(rosters).toHaveLength(12);
+    expect(rosters).toHaveLength(30);
     for (const roster of rosters) {
       const sides = getSides(roster);
       expect(sides).toEqual({ left: roster.leftHero, right: roster.rightHero });
@@ -192,6 +218,10 @@ describe('season, side and hero helpers', () => {
     expect(pickHero({ leftHero: 'peach', rightHero: 'daisy' }, 'right', 'peach')).toEqual({ leftHero: 'daisy', rightHero: 'peach' });
     // Picking the hero already on that side is a no-op.
     expect(pickHero({ leftHero: 'peach', rightHero: 'daisy' }, 'left', 'peach')).toEqual({ leftHero: 'peach', rightHero: 'daisy' });
+    // New heroes participate in auto-swap: P1 picks Waluigi while P2 has Waluigi -> P2 gets Bowser.
+    expect(pickHero({ leftHero: 'bowser', rightHero: 'waluigi' }, 'left', 'waluigi')).toEqual({ leftHero: 'waluigi', rightHero: 'bowser' });
+    expect(pickHero({ leftHero: 'bowser', rightHero: 'waluigi' }, 'right', 'bowser')).toEqual({ leftHero: 'waluigi', rightHero: 'bowser' });
+    expect(pickHero({ leftHero: 'mario', rightHero: 'luigi' }, 'right', 'bowser')).toEqual({ leftHero: 'mario', rightHero: 'bowser' });
     // Brute force: every pick from every roster stays valid and distinct.
     for (const left of PLAYER_IDS) {
       for (const right of PLAYER_IDS) {
@@ -330,6 +360,14 @@ describe('per-game side keys, controls rows, hint and kicker', () => {
     expect(gameUsesSeason({ usesSeason: false })).toBe(false);
   });
 
+  it('treats usesDifficulty as true unless a game sets it to false', () => {
+    expect(gameUsesDifficulty(undefined)).toBe(true);
+    expect(gameUsesDifficulty(null)).toBe(true);
+    expect(gameUsesDifficulty({})).toBe(true);
+    expect(gameUsesDifficulty({ usesDifficulty: true })).toBe(true);
+    expect(gameUsesDifficulty({ usesDifficulty: false })).toBe(false);
+  });
+
   it('omits the season from the results kicker only when the game opts out', () => {
     expect(buildResultsKicker(120, 'normal', 'spring', true, true)).toBe('ROUND COMPLETE · 2 MIN · NORMAL · SPRING');
     expect(buildResultsKicker(120, 'normal', 'spring', true, false)).toBe('ROUND COMPLETE · 2 MIN · NORMAL');
@@ -338,6 +376,31 @@ describe('per-game side keys, controls rows, hint and kicker', () => {
     expect(buildResultsKicker(60, 'hard', 'random', false, false)).toBe('ROUND COMPLETE · HARD');
     expect(buildResultsKicker(60, 'hard', 'random', false)).toBe('ROUND COMPLETE · HARD · RANDOM SEASON');
     expect(buildResultsKicker(60, 'hard', 'winter', false, true)).toBe('ROUND COMPLETE · HARD · WINTER');
+  });
+
+  it('omits the difficulty from the results kicker only when the game opts out, never dangling separators', () => {
+    // 6th argument defaults to true: existing 5-arg calls still include difficulty.
+    expect(buildResultsKicker(120, 'normal', 'spring', true, true)).toBe('ROUND COMPLETE · 2 MIN · NORMAL · SPRING');
+    expect(buildResultsKicker(120, 'normal', 'spring', true, true, true)).toBe('ROUND COMPLETE · 2 MIN · NORMAL · SPRING');
+    expect(buildResultsKicker(120, 'normal', 'spring', true, true, false)).toBe('ROUND COMPLETE · 2 MIN · SPRING');
+    // Mushroom Hunt shape: usesDifficulty false, no round length, season on.
+    expect(buildResultsKicker(120, 'normal', 'spring', false, true, false)).toBe('ROUND COMPLETE · SPRING');
+    expect(buildResultsKicker(120, 'normal', 'random', false, true, false)).toBe('ROUND COMPLETE · RANDOM SEASON');
+    // Gold Mountain shape: usesDifficulty true, no round length, no season.
+    expect(buildResultsKicker(120, 'hard', 'random', false, false, true)).toBe('ROUND COMPLETE · HARD');
+    // Everything optional off -> bare kicker.
+    expect(buildResultsKicker(120, 'normal', 'random', false, false, false)).toBe('ROUND COMPLETE');
+    expect(buildResultsKicker(60, 'easy', 'winter', true, false, false)).toBe('ROUND COMPLETE · 1 MIN');
+    // Little Houses shape: duration off, difficulty + season on.
+    expect(buildResultsKicker(120, 'normal', 'spring', false, true, true)).toBe('ROUND COMPLETE · NORMAL · SPRING');
+    for (const kicker of [
+      buildResultsKicker(120, 'normal', 'random', false, false, false),
+      buildResultsKicker(120, 'normal', 'spring', true, true, false),
+      buildResultsKicker(120, 'normal', 'random', false, true, false),
+    ]) {
+      expect(kicker).not.toMatch(/·\s*$/);
+      expect(kicker).not.toContain('· ·');
+    }
   });
 
   it('applies per-game difficulty hint overrides and falls back to the default hint', () => {
@@ -384,25 +447,27 @@ describe('formatTime', () => {
 
 describe('winner and result helpers', () => {
   it('compares only the two active heroes and treats ties as a draw', () => {
-    expect(getWinner({ mario: 5, luigi: 3, peach: 0, daisy: 0 }, 'mario', 'luigi')).toBe('mario');
-    expect(getWinner({ mario: 2, luigi: 9, peach: 0, daisy: 0 }, 'mario', 'luigi')).toBe('luigi');
-    expect(getWinner({ mario: 4, luigi: 4, peach: 99, daisy: 0 }, 'mario', 'luigi')).toBe('draw');
+    expect(getWinner({ ...zeros(), mario: 5, luigi: 3 }, 'mario', 'luigi')).toBe('mario');
+    expect(getWinner({ ...zeros(), mario: 2, luigi: 9 }, 'mario', 'luigi')).toBe('luigi');
+    expect(getWinner({ ...zeros(), mario: 4, luigi: 4, peach: 99 }, 'mario', 'luigi')).toBe('draw');
     // Inactive heroes with huge scores can never win.
-    expect(getWinner({ mario: 3, luigi: 7, peach: 500, daisy: -4 }, 'mario', 'luigi')).toBe('luigi');
-    expect(getWinner({ mario: 0, luigi: 0, peach: 100, daisy: 100 }, 'mario', 'luigi')).toBe('draw');
-    expect(getWinner({ mario: 10, luigi: 0, peach: 2, daisy: 6 }, 'peach', 'daisy')).toBe('daisy');
-    expect(getWinner({ mario: 10, luigi: 0, peach: 2, daisy: 2 }, 'peach', 'daisy')).toBe('draw');
+    expect(
+      getWinner({ ...zeros(), mario: 3, luigi: 7, peach: 500, daisy: -4, bowser: 999, waluigi: 999 }, 'mario', 'luigi'),
+    ).toBe('luigi');
+    expect(getWinner({ ...zeros(), peach: 100, daisy: 100 }, 'mario', 'luigi')).toBe('draw');
+    expect(getWinner({ ...zeros(), mario: 10, peach: 2, daisy: 6 }, 'peach', 'daisy')).toBe('daisy');
+    expect(getWinner({ ...zeros(), mario: 10, peach: 2, daisy: 2 }, 'peach', 'daisy')).toBe('draw');
+    expect(getWinner({ ...zeros(), bowser: 7, waluigi: 3 }, 'bowser', 'waluigi')).toBe('bowser');
+    expect(getWinner({ ...zeros(), bowser: 3, waluigi: 7, mario: 99 }, 'bowser', 'waluigi')).toBe('waluigi');
+    expect(getWinner({ ...zeros(), bowser: 7, waluigi: 7 }, 'bowser', 'waluigi')).toBe('draw');
   });
 
-  it('covers all six unordered active pairs for getWinner', () => {
-    const pairs: [PlayerId, PlayerId][] = [
-      ['mario', 'luigi'],
-      ['mario', 'peach'],
-      ['mario', 'daisy'],
-      ['luigi', 'peach'],
-      ['luigi', 'daisy'],
-      ['peach', 'daisy'],
-    ];
+  it('covers all fifteen unordered active pairs for getWinner', () => {
+    const pairs: [PlayerId, PlayerId][] = [];
+    for (let i = 0; i < PLAYER_IDS.length; i += 1) {
+      for (let j = i + 1; j < PLAYER_IDS.length; j += 1) pairs.push([PLAYER_IDS[i], PLAYER_IDS[j]]);
+    }
+    expect(pairs).toHaveLength(15);
     for (const [a, b] of pairs) {
       const score = zeros();
       score[a] = 5;
@@ -416,32 +481,40 @@ describe('winner and result helpers', () => {
   });
 
   it('builds a result with the winner derived from the active pair only', () => {
-    const score: Scores = { mario: 3, luigi: 7, peach: 99, daisy: 50 };
-    const hp: HpMap = { mario: 4, luigi: 2, peach: 5, daisy: 5 };
-    const maxHp: HpMap = { mario: 5, luigi: 5, peach: 5, daisy: 5 };
+    const score: Scores = { ...zeros(), mario: 3, luigi: 7, peach: 99, daisy: 50 };
+    const hp: HpMap = { ...hps(5), mario: 4, luigi: 2 };
+    const maxHp: HpMap = hps(5);
     const result = makeResult(score, hp, maxHp, { leftHero: 'mario', rightHero: 'luigi' }, '  Time up  ');
     expect(result).toEqual({
       winner: 'luigi',
-      score: { mario: 3, luigi: 7, peach: 0, daisy: 0 },
-      hp: { mario: 4, luigi: 2, peach: 0, daisy: 0 },
-      maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
+      score: { mario: 3, luigi: 7, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+      hp: { mario: 4, luigi: 2, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+      maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
       reason: 'Time up',
     });
     const peachWin = makeResult(
-      { mario: 100, luigi: 0, peach: 30, daisy: 10 },
-      { mario: 5, luigi: 5, peach: 3, daisy: 5 },
-      { mario: 5, luigi: 5, peach: 5, daisy: 5 },
+      { ...zeros(), mario: 100, peach: 30, daisy: 10 },
+      { ...hps(5), peach: 3 },
+      hps(5),
       { leftHero: 'peach', rightHero: 'daisy' },
     );
     expect(peachWin.winner).toBe('peach');
-    expect(peachWin.score).toEqual({ mario: 0, luigi: 0, peach: 30, daisy: 10 });
-    expect(peachWin.hp).toEqual({ mario: 0, luigi: 0, peach: 3, daisy: 5 });
+    expect(peachWin.score).toEqual({ ...zeros(), peach: 30, daisy: 10 });
+    expect(peachWin.hp).toEqual({ ...zeros(), peach: 3, daisy: 5 });
+    const newHeroWin = makeResult(
+      { ...zeros(), bowser: 20, waluigi: 40 },
+      hps(4),
+      hps(5),
+      { leftHero: 'bowser', rightHero: 'waluigi' },
+    );
+    expect(newHeroWin.winner).toBe('waluigi');
+    expect(newHeroWin.score).toEqual({ ...zeros(), bowser: 20, waluigi: 40 });
   });
 
   it('never awards a win to an inactive zero-score hero', () => {
     // Inactive heroes passed with high scores are zeroed; active tie stays a draw.
     const tie = makeResult(
-      { mario: 0, luigi: 0, peach: 40, daisy: 30 },
+      { ...zeros(), peach: 40, daisy: 30 },
       hps(5),
       hps(5),
       { leftHero: 'mario', rightHero: 'luigi' },
@@ -452,42 +525,56 @@ describe('winner and result helpers', () => {
     const win = sanitizeResult(
       {
         winner: 'daisy',
-        score: { mario: 0, luigi: 0, peach: 2, daisy: 99 },
-        hp: { mario: 5, luigi: 5, peach: 1, daisy: 5 },
+        score: { ...zeros(), peach: 2, daisy: 99, bowser: 88 },
+        hp: { ...hps(5), peach: 1 },
         maxHp: hps(5),
       },
       { leftHero: 'luigi', rightHero: 'peach' },
     );
     expect(win.winner).toBe('peach');
-    expect(win.score).toEqual({ mario: 0, luigi: 0, peach: 2, daisy: 0 });
-    expect(win.hp).toEqual({ mario: 0, luigi: 5, peach: 1, daisy: 0 });
-    expect(win.maxHp).toEqual({ mario: 0, luigi: 5, peach: 5, daisy: 0 });
+    expect(win.score).toEqual({ ...zeros(), peach: 2 });
+    expect(win.hp).toEqual({ mario: 0, luigi: 5, peach: 1, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(win.maxHp).toEqual({ mario: 0, luigi: 5, peach: 5, daisy: 0, bowser: 0, waluigi: 0 });
   });
 
-  it('sanitizes counts for all four heroes and always recomputes the winner from score', () => {
+  it('sanitizes counts for all six heroes and always recomputes the winner from score', () => {
     const result = sanitizeResult(
       {
         winner: 'mario', // disagrees with the scoreboard
-        score: { mario: 1.9, luigi: -4, peach: 7.8, daisy: Number.NaN },
-        hp: { mario: 99, luigi: Number.NaN, peach: 2, daisy: 9 },
-        maxHp: { mario: 5, luigi: 3.7, peach: 4, daisy: 2 },
+        score: { mario: 1.9, luigi: -4, peach: 7.8, daisy: Number.NaN, bowser: 3.2, waluigi: -1 },
+        hp: { mario: 99, luigi: Number.NaN, peach: 2, daisy: 9, bowser: Number.POSITIVE_INFINITY, waluigi: 1 },
+        maxHp: { mario: 5, luigi: 3.7, peach: 4, daisy: 2, bowser: 5, waluigi: 1 },
         reason: '   ',
       },
       { leftHero: 'mario', rightHero: 'peach' },
     );
     expect(result).toEqual({
       winner: 'peach',
-      score: { mario: 1, luigi: 0, peach: 7, daisy: 0 },
-      hp: { mario: 5, luigi: 0, peach: 2, daisy: 0 },
-      maxHp: { mario: 5, luigi: 0, peach: 4, daisy: 0 },
+      score: { mario: 1, luigi: 0, peach: 7, daisy: 0, bowser: 0, waluigi: 0 },
+      hp: { mario: 5, luigi: 0, peach: 2, daisy: 0, bowser: 0, waluigi: 0 },
+      maxHp: { mario: 5, luigi: 0, peach: 4, daisy: 0, bowser: 0, waluigi: 0 },
     });
     expect('reason' in result).toBe(false);
+
+    const newHeroes = sanitizeResult(
+      {
+        winner: 'bowser',
+        score: { ...zeros(), bowser: 12, waluigi: 4 },
+        hp: { ...zeros(), bowser: 3, waluigi: 5 },
+        maxHp: { ...zeros(), bowser: 5, waluigi: 5 },
+      },
+      { leftHero: 'bowser', rightHero: 'waluigi' },
+    );
+    expect(newHeroes.winner).toBe('bowser');
+    expect(newHeroes.score).toEqual({ ...zeros(), bowser: 12, waluigi: 4 });
+    expect(newHeroes.hp).toEqual({ ...zeros(), bowser: 3, waluigi: 5 });
+    expect(newHeroes.maxHp).toEqual({ ...zeros(), bowser: 5, waluigi: 5 });
 
     const corrected = sanitizeResult(
       {
         winner: 'peach',
-        score: { mario: 0, luigi: 2, peach: 0, daisy: 0 },
-        hp: { mario: 1, luigi: 1, peach: 1, daisy: 1 },
+        score: { ...zeros(), luigi: 2 },
+        hp: hps(1),
         maxHp: hps(3),
       },
       { leftHero: 'luigi', rightHero: 'mario' },
@@ -499,48 +586,68 @@ describe('winner and result helpers', () => {
     const partial = { winner: 'peach', score: { peach: 3 } } as unknown as Parameters<typeof sanitizeResult>[0];
     const result = sanitizeResult(partial, { leftHero: 'peach', rightHero: 'mario' });
     expect(result.winner).toBe('peach');
-    expect(result.score).toEqual({ mario: 0, luigi: 0, peach: 3, daisy: 0 });
-    expect(result.hp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
-    expect(result.maxHp).toEqual({ mario: 0, luigi: 0, peach: 0, daisy: 0 });
-    expect(getWinner({ mario: Number.NaN, luigi: -3, peach: 42, daisy: 9 } as Scores, 'mario', 'luigi')).toBe('draw');
-    expect(getWinner({ mario: Number.NaN, luigi: 1, peach: 42, daisy: 9 } as Scores, 'mario', 'luigi')).toBe('luigi');
+    expect(result.score).toEqual({ ...zeros(), peach: 3 });
+    expect(result.hp).toEqual(zeros());
+    expect(result.maxHp).toEqual(zeros());
+    const partialNew = { winner: 'waluigi', score: { waluigi: 5.9 } } as unknown as Parameters<typeof sanitizeResult>[0];
+    const newResult = sanitizeResult(partialNew, { leftHero: 'bowser', rightHero: 'waluigi' });
+    expect(newResult.winner).toBe('waluigi');
+    expect(newResult.score).toEqual({ ...zeros(), waluigi: 5 });
+    expect(newResult.hp).toEqual(zeros());
+    expect(newResult.maxHp).toEqual(zeros());
+    expect(getWinner({ ...zeros(), mario: Number.NaN, luigi: -3 }, 'mario', 'luigi')).toBe('draw');
+    expect(getWinner({ ...zeros(), mario: Number.NaN, luigi: 1 }, 'mario', 'luigi')).toBe('luigi');
   });
 
   it('treats equal sanitized scores as a draw', () => {
     const result = makeResult(
-      { mario: 2.7, luigi: 2.2, peach: 90, daisy: 80 },
+      { ...zeros(), mario: 2.7, luigi: 2.2, peach: 90, daisy: 80, bowser: 70, waluigi: 60 },
       zeros(),
       hps(3),
       { leftHero: 'mario', rightHero: 'luigi' },
     );
-    expect(result.score).toEqual({ mario: 2, luigi: 2, peach: 0, daisy: 0 });
+    expect(result.score).toEqual({ ...zeros(), mario: 2, luigi: 2 });
     expect(result.winner).toBe('draw');
   });
 
   it('preserves a valid active or draw winner when trustWinner is true, even against lower points', () => {
     const roster = { leftHero: 'mario' as const, rightHero: 'luigi' as const };
-    const score = { mario: 10, luigi: 90, peach: 500, daisy: 0 };
-    const hp = { mario: 2, luigi: 5, peach: 5, daisy: 5 };
+    const score = { ...zeros(), mario: 10, luigi: 90, peach: 500 };
+    const hp = { ...hps(5), mario: 2 };
     const lowScoreWinner = sanitizeResult({ winner: 'mario', score, hp, maxHp: hps(5) }, roster, { trustWinner: true });
     expect(lowScoreWinner.winner).toBe('mario');
-    expect(lowScoreWinner.score).toEqual({ mario: 10, luigi: 90, peach: 0, daisy: 0 });
-    expect(lowScoreWinner.hp).toEqual({ mario: 2, luigi: 5, peach: 0, daisy: 0 });
-    expect(lowScoreWinner.maxHp).toEqual({ mario: 5, luigi: 5, peach: 0, daisy: 0 });
+    expect(lowScoreWinner.score).toEqual({ ...zeros(), mario: 10, luigi: 90 });
+    expect(lowScoreWinner.hp).toEqual({ ...zeros(), mario: 2, luigi: 5 });
+    expect(lowScoreWinner.maxHp).toEqual({ ...zeros(), mario: 5, luigi: 5 });
 
     const drawWinner = sanitizeResult({ winner: 'draw', score, hp, maxHp: hps(5) }, roster, { trustWinner: true });
     expect(drawWinner.winner).toBe('draw');
-    expect(drawWinner.score).toEqual({ mario: 10, luigi: 90, peach: 0, daisy: 0 });
+    expect(drawWinner.score).toEqual({ ...zeros(), mario: 10, luigi: 90 });
+
+    const newRoster = { leftHero: 'bowser' as const, rightHero: 'waluigi' as const };
+    const trustedNew = sanitizeResult(
+      { winner: 'bowser', score: { ...zeros(), bowser: 1, waluigi: 9 }, hp: hps(5), maxHp: hps(5) },
+      newRoster,
+      { trustWinner: true },
+    );
+    expect(trustedNew.winner).toBe('bowser');
   });
 
   it('falls back to the score winner when a trusted winner is inactive or unknown, and still sanitizes', () => {
     const roster = { leftHero: 'mario' as const, rightHero: 'luigi' as const };
-    const score = { mario: 10, luigi: 90, peach: 500, daisy: 0 };
-    const hp = { mario: 2, luigi: 5, peach: 5, daisy: 5 };
+    const score = { ...zeros(), mario: 10, luigi: 90, peach: 500 };
+    const hp = { ...hps(5), mario: 2 };
     const inactive = sanitizeResult({ winner: 'peach', score, hp, maxHp: hps(5) }, roster, { trustWinner: true });
     expect(inactive.winner).toBe('luigi');
-    expect(inactive.score).toEqual({ mario: 10, luigi: 90, peach: 0, daisy: 0 });
+    expect(inactive.score).toEqual({ ...zeros(), mario: 10, luigi: 90 });
+    const inactiveNew = sanitizeResult(
+      { winner: 'bowser', score: { ...zeros(), mario: 2, luigi: 90, bowser: 500 }, hp, maxHp: hps(5) },
+      roster,
+      { trustWinner: true },
+    );
+    expect(inactiveNew.winner).toBe('luigi');
     const unknown = sanitizeResult(
-      { winner: 'bowser', score, hp, maxHp: hps(5) } as unknown as Parameters<typeof sanitizeResult>[0],
+      { winner: 'yoshi', score, hp, maxHp: hps(5) } as unknown as Parameters<typeof sanitizeResult>[0],
       roster,
       { trustWinner: true },
     );
@@ -552,7 +659,7 @@ describe('winner and result helpers', () => {
     );
     expect(undefinedWinner.winner).toBe('luigi');
     const tied = sanitizeResult(
-      { winner: 'peach', score: { mario: 4, luigi: 4, peach: 99, daisy: 0 }, hp, maxHp: hps(5) },
+      { winner: 'peach', score: { mario: 4, luigi: 4, peach: 99, daisy: 0, bowser: 0, waluigi: 0 }, hp, maxHp: hps(5) },
       roster,
       { trustWinner: true },
     );
@@ -561,24 +668,24 @@ describe('winner and result helpers', () => {
     const messy = sanitizeResult(
       {
         winner: 'mario',
-        score: { mario: 1.9, luigi: -4, peach: 7.8, daisy: Number.NaN },
-        hp: { mario: 99, luigi: Number.NaN, peach: 2, daisy: 9 },
-        maxHp: { mario: 5, luigi: 3.7, peach: 4, daisy: 2 },
+        score: { mario: 1.9, luigi: -4, peach: 7.8, daisy: Number.NaN, bowser: 3.2, waluigi: -1 },
+        hp: { mario: 99, luigi: Number.NaN, peach: 2, daisy: 9, bowser: 3, waluigi: 1 },
+        maxHp: { mario: 5, luigi: 3.7, peach: 4, daisy: 2, bowser: 5, waluigi: 1 },
       },
       { leftHero: 'mario', rightHero: 'peach' },
       { trustWinner: true },
     );
     expect(messy.winner).toBe('mario');
-    expect(messy.score).toEqual({ mario: 1, luigi: 0, peach: 7, daisy: 0 });
-    expect(messy.hp).toEqual({ mario: 5, luigi: 0, peach: 2, daisy: 0 });
-    expect(messy.maxHp).toEqual({ mario: 5, luigi: 0, peach: 4, daisy: 0 });
+    expect(messy.score).toEqual({ mario: 1, luigi: 0, peach: 7, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(messy.hp).toEqual({ mario: 5, luigi: 0, peach: 2, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(messy.maxHp).toEqual({ mario: 5, luigi: 0, peach: 4, daisy: 0, bowser: 0, waluigi: 0 });
   });
 
   it('keeps recomputing winner from score when trustWinner is omitted or false', () => {
     const roster = { leftHero: 'mario' as const, rightHero: 'luigi' as const };
     const input = {
       winner: 'mario' as const,
-      score: { mario: 10, luigi: 90, peach: 0, daisy: 0 },
+      score: { ...zeros(), mario: 10, luigi: 90 },
       hp: hps(3),
       maxHp: hps(5),
     };
@@ -589,17 +696,21 @@ describe('winner and result helpers', () => {
 
   it('supports an optional explicit winnerOverride on makeResult with sanity fallback', () => {
     const roster = { leftHero: 'mario' as const, rightHero: 'luigi' as const };
-    const score = { mario: 30, luigi: 90, peach: 99, daisy: 0 };
+    const score = { ...zeros(), mario: 30, luigi: 90, peach: 99 };
     const won = makeResult(score, hps(3), hps(5), roster, 'Best of three', 'mario');
     expect(won).toEqual({
       winner: 'mario',
-      score: { mario: 30, luigi: 90, peach: 0, daisy: 0 },
-      hp: { mario: 3, luigi: 3, peach: 0, daisy: 0 },
-      maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
+      score: { ...zeros(), mario: 30, luigi: 90 },
+      hp: { ...zeros(), mario: 3, luigi: 3 },
+      maxHp: { ...zeros(), mario: 5, luigi: 5 },
       reason: 'Best of three',
     });
     expect(makeResult(score, hps(3), hps(5), roster, undefined, 'draw').winner).toBe('draw');
     expect(makeResult(score, hps(3), hps(5), roster, undefined, 'peach').winner).toBe('luigi');
     expect(makeResult(score, hps(3), hps(5), roster).winner).toBe('luigi');
+    const newRoster = { leftHero: 'bowser' as const, rightHero: 'waluigi' as const };
+    const newScore = { ...zeros(), bowser: 50, waluigi: 10 };
+    expect(makeResult(newScore, hps(3), hps(5), newRoster, undefined, 'waluigi').winner).toBe('waluigi');
+    expect(makeResult(newScore, hps(3), hps(5), newRoster, undefined, 'yoshi' as unknown as PlayerId).winner).toBe('bowser');
   });
 });
