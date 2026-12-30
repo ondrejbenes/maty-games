@@ -1,10 +1,11 @@
 # Block Bros. Minigames
 
-A local two-player browser minigame collection for playing together on one keyboard. Pick any two of four heroes — Mario, Luigi, Peach and Daisy — and choose one of three games in the lobby:
+A local two-player browser minigame collection for playing together on one keyboard. Pick any two of six heroes — Mario, Luigi, Peach, Daisy, Bowser and Waluigi — and choose one of four games in the lobby:
 
 - **Block Bros. Brawl** (default): a side-view arena brawler vs turtles, shiitake mushrooms, flying **Boo Phantoms** and the rare **Bob-omb**, across four seasons and five random arenas. Don't stand still too long or you'll get **sleepy**!
 - **Little Houses**: a near-top-down blocky town of 19 numbered houses. Knock on doors, swat shiitake, and find the hidden red mushroom — keep it safe for a huge bonus, but never squish it!
 - **Gold Mountain**: a side-view car race out of a mine-tunnel maze under a mountain. Everyone has a car — even the chasing turtles! Escape through a warp pipe, grab shiitake, and win the best-of-three match.
+- **Mushroom Hunt**: a cozy blocky neighbourhood of 8 numbered houses. Knock on a door, wait a second beside each mushroom to collect it (green +10, red +20) — and **never** press the action key anywhere else, because an attack wipes your whole score to 0!
 
 ## Quick start
 
@@ -28,10 +29,10 @@ npm run preview
 
 ## Lobby and setup
 
-1. Pick a game, a difficulty and a season (**RANDOM**, Spring, Summer, Autumn or Winter). For Block Bros. Brawl also pick a round length (1, 2 or 5 minutes). Little Houses has its own fixed 10-round structure (ROUND LENGTH hidden), and Gold Mountain has best-of-three rounds with a difficulty-based escape time (ROUND LENGTH and SEASON both hidden; difficulty hints show `100s to escape` / `80s to escape` / `60s to escape`).
-2. Pick a hero for **P1 · LEFT KEYS** and a hero for **P2 · RIGHT KEYS**. Any two different heroes work; picking one already used by the other side auto-swaps that side to your previous hero. Defaults: Mario left, Luigi right.
+1. Pick a game, a difficulty and a season (**RANDOM**, Spring, Summer, Autumn or Winter). For Block Bros. Brawl also pick a round length (1, 2 or 5 minutes). Little Houses and Mushroom Hunt have their own fixed round structures (ROUND LENGTH hidden); Gold Mountain has best-of-three rounds with a difficulty-based escape time (ROUND LENGTH and SEASON both hidden; difficulty hints show `100s to escape` / `80s to escape` / `60s to escape`); Mushroom Hunt also hides DIFFICULTY (SEASON stays visible), so only SEASON and the hero rows show for it.
+2. Pick a hero for **P1 · LEFT KEYS** and a hero for **P2 · RIGHT KEYS** from all six heroes (Mario, Luigi, Peach, Daisy, Bowser, Waluigi). Any two different heroes work; picking one already used by the other side auto-swaps that side to your previous hero. Defaults: Mario left, Luigi right.
 3. Hit **Start Game**. Defaults are Normal difficulty, Random season, 2 minutes (Brawl).
-4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and Brawl rolls a fresh arena, Gold Mountain starts a fresh match) or **Change Settings** (back to the lobby). In Block Bros. Brawl and Little Houses the higher score wins and equal scores are a draw — only the two active heroes can win. Gold Mountain is decided by best-of-three round wins (then total shiitake points); its winner can therefore have fewer total points (see below).
+4. From the results screen, choose **Play Again** (same settings and heroes; Random re-rolls the season and Brawl rolls a fresh arena, Gold Mountain/Mushroom Hunt start a fresh match) or **Change Settings** (back to the lobby). In Block Bros. Brawl, Little Houses and Mushroom Hunt the higher score wins and equal scores are a draw — only the two active heroes can win. Gold Mountain is decided by best-of-three round wins (then total shiitake points); its winner can therefore have fewer total points (see below). Results kickers show only the settings each game uses (e.g. Mushroom Hunt shows `ROUND COMPLETE · SPRING`; Gold Mountain `ROUND COMPLETE · NORMAL`).
 
 Weapons, hearts, scores, HUD panels and nameplates stay with the hero; keys and start/respawn points follow the keyboard side (left-side hero spawns on the left). The HUD and results show only the two active heroes in side order (`P1` left, `P2` right). `P` or `Esc` pauses all games; pausing also offers **End Round** (back to lobby), and losing window focus pauses automatically. The HUD has Quit. The page asks for confirmation before closing or reloading mid-round; `Ctrl` shortcuts such as `Ctrl+P` behave normally.
 
@@ -47,10 +48,12 @@ Fight until the clock runs out in one of five random one-way-platform arenas (**
 | Luigi | Power Glove | Melee | 600 ms | 2 | 95 px reach, heavy knockback |
 | Peach | Heart Wand | Ranged | 420 ms | 1 | Straight pink heart at 620 px/s for ~682 px (32×30 hitbox); lower damage per second than melee, paid back by range |
 | Daisy | Flower Hammer | Heavy melee | 650 ms | 2 | 108 px reach, strongest knockback and stagger |
+| Bowser | Fire Flower | Ranged | 650 ms | 2 | Heavy fireball at 520 px/s for ~338 px (32×28 hitbox), knockback 380; slower and shorter than Peach's heart but hits hard |
+| Waluigi | Racket | Fast melee | 340 ms | 1 | 122 px reach — the longest melee poke — light knockback |
 
-- Attacks hit only enemies in front of the hero (Peach's heart flies straight ahead, hits the first enemy it touches and disappears; no friendly fire). Hold attack to repeat on cooldown. Knockback pushes enemies away, so walk forward while swinging — or hang back as Peach.
-- Every living hero always visibly holds their weapon (idle, walking, jumping, sleepy or attacking) and a hero-coloured ground chevron near their feet shows facing. Attacks animate the held weapon itself; arcs, shockwaves and Peach's flying heart are extra effects.
-- Mario and Luigi are photo-cutout sprites (Mario's cutout is mirrored to face right; Luigi's photographed glove is removed and his blue power glove is drawn in-game). Peach and Daisy are procedural Minecraft-style voxel sprites. All four face right canonically and flip when moving left.
+- Attacks hit only enemies in front of the hero (Peach's heart and Bowser's fireball fly straight ahead, hit the first enemy they touch and disappear; no friendly fire). Hold attack to repeat on cooldown. Knockback pushes enemies away, so walk forward while swinging — or hang back as Peach or Bowser.
+- Every living hero always visibly holds their weapon (idle, walking, jumping, sleepy or attacking) and a hero-coloured ground chevron near their feet shows facing. Attacks animate the held weapon itself; arcs, shockwaves, fireballs and Peach's flying heart are extra effects. A sleepy hero's swings and projectiles fizzle.
+- Mario and Luigi are photo-cutout sprites (Mario's cutout is mirrored to face right; Luigi's photographed glove is removed and his blue power glove is drawn in-game). Peach, Daisy, Bowser and Waluigi are procedural Minecraft-style voxel sprites (Bowser's fire-spitting Fire Flower and Waluigi's purple/yellow racket are procedural too). All six face right canonically and flip when moving left.
 
 ### Sleepy rule
 
@@ -103,6 +106,8 @@ A cozy blocky town of **19 numbered houses** plus a central plaza, shown from a 
 | Luigi | Power Glove | 2 | 600 ms | 64 px |
 | Peach | Heart Wand pulse | 1 | 420 ms | 88 px |
 | Daisy | Flower Hammer | 2 | 650 ms | 80 px |
+| Bowser | Fire Burst | 2 | 680 ms | 86 px |
+| Waluigi | Racket Whirl | 1 | 340 ms | 96 px |
 
 - **Red mushroom:** opening the red house starts a **10-second red phase** where the red mushroom (3 HP) wanders harmlessly. The finder is the hero who knocked the red house; if both knocked the same red house, the first knocker (same-frame tie goes to P1). If the red mushroom is still alive when the timer ends, the finder gets **+300** (worth 15 shiitake) and the match ends immediately with "Red mushroom found by ...". If anyone swats it to 0 HP, that hero's **entire score is wiped to 0** and the match ends immediately with "Red mushroom squished by ..." (the other hero's score untouched; no bonus). If one player knocked the red house and the other knocked a wrong house in the same beat, the wrong house's shiitake are also active during the red phase (fightable for +20, and still contact-dangerous); they vanish for 0 points when the red phase ends either way. If the red house is never opened, the match ends after round 10 as usual.
 - **Seasons:** every match plays in Spring, Summer, Autumn or Winter (Random re-rolls each Play Again). Palettes, house dressing and weather particles change; rules never do.
@@ -154,12 +159,39 @@ Difficulty changes **only the round time limit** — turtles, hearts, points and
 
 There is no jump or attack key, so no numpad is needed for Gold Mountain. The intro banner reminds players: `P1 W A S D DRIVE` / `P2 ARROW KEYS DRIVE`.
 
+All six heroes have their own three-view car, including Bowser's green spiked-shell **Shell Crusher** and Waluigi's long purple-and-gold **Purple Racket** roadster; drivers are baked into every view.
+
+## Mushroom Hunt
+
+A cozy blocky neighbourhood of **8 numbered houses** in a 4×2 grid around a central boulevard and plaza, shown from a near-top-down 3/4 view on one screen. **There is no combat** — knock on doors, collect mushrooms, and never attack!
+
+### How to play
+
+- **Rounds:** a match is **4 rounds**. Each round has a **10-second knock phase** followed by a **20-second collect phase**. Every round all 8 houses close and are restocked fresh: each opened house spills out **2–3 mushrooms** into its front garden, and every round is guaranteed at least one green and one red (about 60% green / 40% red).
+- **Knock (only once per hero per round):** during the knock phase, stand at a closed house's door (a prompt appears) and press your action key. Your hero knocks, the house opens immediately and its mushrooms pop out. Each hero may safely knock **once** per round; if both heroes knock, the knock phase ends early and the collect phase begins. If nobody knocks before the timer ends, a `NO KNOCKS!` beat plays, no house opens, no mushrooms spawn and the round is used up.
+- **Collect:** during the collect phase, stand next to a mushroom and **wait 1 second** (a ring and countdown appear) to collect it: **green = +10 points**, **red = +20 points**. Step away too early and that mushroom resets. A hero collects one mushroom at a time — the nearest free hero is matched first, ties go to P1, and a hero already collecting keeps that mushroom while they stay in range. The collect phase ends when everything is collected or when its 20-second timer runs out (remaining mushrooms vanish for 0 points).
+- **Never attack!** Your action key is only a safe knock when pressed during the knock phase, at a closed house's door, by a hero who has not knocked yet that round. **Any other press** — away from a door, a second press, at an already-open house, or at any time during the collect phase — is an **ATTACK**: a `NO ATTACKING!` flash plays and the attacker's **entire cumulative score drops to 0** immediately (the other hero's score is untouched, and you can keep collecting afterwards). The action key is edge-triggered, so holding it cannot repeat-fire.
+- **Hearts:** every hero always shows 5/5 hearts — there is no damage in this game, only the attack penalty. Both heroes reset to the plaza in the middle each round; scores carry over. After round 4 the higher total score wins, equal is a draw, with the finish reason "4 rounds complete".
+- **Seasons:** every match plays in Spring, Summer, Autumn or Winter (Random re-rolls each Play Again); palettes, house dressing and weather particles change, never the rules.
+- **Bottom-row houses (5–8)** face south, so their doors are reached by walking around the house along the side strips.
+
+### Controls (Mushroom Hunt)
+
+| Side | Keys | Action |
+| --- | --- | --- |
+| Left side (P1) | `W` `A` `S` `D` | Move |
+| Left side (P1) | `F` | Knock / Attack |
+| Right side (P2) | `←` `↑` `↓` `→` | Move |
+| Right side (P2) | `Num 0` (numpad `0`) | Knock / Attack |
+
+Movement is 4-directional; there is no jump. A full-size keyboard with a numpad is needed for P2.
+
 ## Art and audio
 
-- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach and Daisy are drawn procedurally in a blocky Minecraft-style 3D-voxel look; all four hold their weapons at all times with a hero-coloured facing chevron near their feet in Brawl and Little Houses.
-- Gold Mountain cars are procedural blocky pixel-art sprites with **three views each** — side (80×38, flipped for left), rear (48×46, driving up) and front (48×46, driving down) — with each hero's driver built into every view (Mario blue/red racer with cyan cap, Luigi black wing car with orange cap, Peach blue Beetle with blonde hair and crown, Daisy grey checker racer with brown bob). They are inspired by the toy-car photos in `assets/cars/`; the photo cutouts in `public/sprites/cars/` are kept as reference only and are not loaded during gameplay. Turtle karts also have three views with their drivers.
-- Enemies (including Boo, the Bob-omb, shiitake, the red mushroom and turtle karts), the Little Houses town, Gold Mountain's mountain/tunnel cross-section, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
-- Sound effects are synthesized in the browser (Web Audio) for all three games — including wand twinkle, hammer thud, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks/doors/fanfares/wipes, Gold Mountain engines/turn blips/alarms/warps; there are no audio files. If audio is unavailable, the games still run silently.
+- Mario and Luigi sprites are cut from photographs of real LEGO-style figures: cyan Mario with an **M** (mirrored to face right) and orange Luigi with an **L** (the photographed blue power glove is removed from the sprite; the game draws his blue power glove as his always-held weapon). Peach, Daisy, Bowser and Waluigi are drawn procedurally in a blocky Minecraft-style 3D-voxel look in Brawl and Little Houses (Bowser's Fire Flower/Fire Burst and Waluigi's racket are procedural held weapons); all six hold their weapons/rackets at all times with a hero-coloured facing chevron near their feet. Mushroom Hunt draws all six heroes as self-contained procedural sprites.
+- Gold Mountain cars are procedural blocky pixel-art sprites with **three views each** — side (80×38, flipped for left), rear (48×46, driving up) and front (48×46, driving down) — with each hero's driver built into every view. All six heroes have cars: Mario blue/red racer, Luigi black wing car, Peach blue Beetle, Daisy grey checker racer, Bowser's green spiked-shell **Shell Crusher** (horns, flame accents) and Waluigi's long purple/gold **Purple Racket** roadster. They are inspired by the toy-car photos in `assets/cars/`; the photo cutouts in `public/sprites/cars/` are kept as reference only and are not loaded during gameplay. Turtle karts also have three views with their drivers.
+- Enemies (including Boo, the Bob-omb, shiitake, the red mushroom and turtle karts), the Little Houses and Mushroom Hunt towns, Gold Mountain's mountain/tunnel cross-section, Brawl arenas, seasonal backdrops, weather, weapons and effects are drawn procedurally in a blocky Minecraft/LEGO style; the lobby and HUD share that look.
+- Sound effects are synthesized in the browser (Web Audio) for all four games — including wand twinkle, hammer thud, racket swats, sleepy fizzle, Bob-omb fuse beeps/explosion, Little Houses knocks/doors/fanfares/wipes, Gold Mountain engines/turn blips/alarms/warps, Mushroom Hunt knocks/door opens/collect dings/penalty buzzers; there are no audio files. If audio is unavailable, the games still run silently.
 
 ## What is in the repo
 
@@ -168,20 +200,22 @@ The engine shell owns the lobby, match settings, HUD, pause handling and results
 | Path | What it is |
 | --- | --- |
 | `index.html`, `src/main.ts` | Page entry point; boots the engine |
-| `src/engine/` | Shell, shared types, presets/roster/side helpers, per-game controls/kicker/difficulty helpers, result/winner rules, registry (3 games), pure tests |
+| `src/engine/` | Shell, shared types, 6-hero roster/side helpers, per-game controls/kicker/difficulty helpers, result/winner rules, registry (4 games), pure tests |
 | `src/ui/style.css` | Blocky lobby, HUD, pause and results styling |
-| `src/games/platformer/` | Block Bros. Brawl: rules (incl. `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, art (`art.ts`, `hero-art.ts`), SFX, unit tests |
-| `src/games/little-houses/` | Little Houses: town/swat/round rules, Phaser scene, procedural art, SFX, unit tests |
-| `src/games/gold-mountain/` | Gold Mountain: 8×6 maze/lane-driving/turtle/best-of-three rules, Phaser scene, procedural 3-view car & mountain art, SFX, unit tests |
+| `src/games/platformer/` | Block Bros. Brawl: rules (incl. 6-hero weapons, `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`), Phaser scene, art (`art.ts`, `hero-art.ts`), SFX, unit tests |
+| `src/games/little-houses/` | Little Houses: town/swat/round rules (6 heroes), Phaser scene, procedural art, SFX, unit tests |
+| `src/games/gold-mountain/` | Gold Mountain: 8×6 maze/lane-driving/turtle/best-of-three rules, Phaser scene, procedural 6-hero × 3-view car & mountain art, SFX, unit tests |
+| `src/games/mushroom-hunt/` | Mushroom Hunt: 4×2 house grid, stashes, collect-wait/penalty rules, Phaser scene, seasonal procedural art, SFX, unit tests |
 | `public/sprites/` | Player sprites (`mario.png`, `luigi.png`) + `cars/` (Gold Mountain reference cutouts, not loaded in gameplay) and their READMEs |
 | `assets/` | Source photos (`mario.jpg`, `luigi.jpg`, `cars/*.jpg`) and sprite-processing scripts (`processed/`, `cars/processed/`) |
 | `docs/ENGINE_CONTRACT.md` | Contract between engine shell and minigames |
 | `docs/PLATFORMER.md` | Gameplay internals for Block Bros. Brawl |
 | `docs/LITTLE_HOUSES.md` | Spec and implementation notes for Little Houses |
 | `docs/GOLD_MOUNTAIN.md` | Spec and implementation notes for Gold Mountain |
+| `docs/MUSHROOM_HUNT.md` | Spec and implementation notes for Mushroom Hunt |
 | `AGENTS.md` | Operating guide for coding agents |
 
-Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 272 tests (38 config + 13 registry + 88 Brawl rules + 47 Little Houses rules + 86 Gold Mountain rules).
+Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM or browser needed): 351 tests (40 config + 19 registry + 98 Brawl rules + 50 Little Houses rules + 91 Gold Mountain rules + 53 Mushroom Hunt rules).
 
 ## Scripts
 
@@ -197,14 +231,14 @@ Tests live next to the code as `*.test.ts` and run in Node with Vitest (no DOM o
 
 The engine contract in `docs/ENGINE_CONTRACT.md` is the full reference. In short:
 
-1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, optional `usesRoundLength`/`usesSeason`/`trustWinner`/`difficultyHints`/`sideKeys`, `create`).
-2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and registration order is lobby order and the default game (currently `platformer`, then `little-houses`, then `gold-mountain`).
-3. Fill in `controls` as action labels for all four heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...} }`); set a label to `''` to hide that row (e.g. no jump or no attack). Optional `sideKeys` overrides the lobby key labels per side; `usesRoundLength: false` hides ROUND LENGTH and omits the duration from results; `usesSeason: false` hides SEASON and omits the season from the kicker; `difficultyHints` replaces the short hint under each difficulty for this game; `trustWinner: true` lets `ctx.finish` pass its own active-hero or `'draw'` winner (e.g. best-of-three round wins) instead of the engine deriving it from points. The game itself still owns its keyboard handling. No engine changes needed.
+1. Create `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (`id`, `title`, `tagline`, `description`, `controls`, optional `usesRoundLength`/`usesSeason`/`usesDifficulty`/`trustWinner`/`difficultyHints`/`sideKeys`, `create`).
+2. Import it in `src/engine/registry.ts` and call `registry.register(yourGame)` once; ids must be unique and registration order is lobby order and the default game (currently `platformer`, `little-houses`, `gold-mountain`, `mushroom-hunt`).
+3. Fill in `controls` as action labels for all six heroes (`{ mario: { move, jump, attack }, luigi: {...}, peach: {...}, daisy: {...}, bowser: {...}, waluigi: {...} }`); set a label to `''` to hide that row (e.g. no jump or no attack). Optional `sideKeys` overrides the lobby key labels per side; `usesRoundLength: false` hides ROUND LENGTH and omits the duration from results; `usesSeason: false` hides SEASON and omits the season from the kicker; `usesDifficulty: false` hides DIFFICULTY and omits it from the kicker; `difficultyHints` replaces the short hint under each difficulty for this game; `trustWinner: true` lets `ctx.finish` pass its own active-hero or `'draw'` winner (e.g. best-of-three round wins) instead of the engine deriving it from points. The game itself still owns its keyboard handling. No engine changes needed.
 4. In `create(ctx)`, build only inside `ctx.mount`, return idempotent `pause()`, `resume()` and `destroy()`, push state with `ctx.updateHud(...)`, and end the match with `ctx.finish(...)`. The shell handles the results screen, Play Again and teardown. Keep `index.ts` importable in Node (load Phaser inside `create()`).
 
 ## Sprites (optional)
 
-Player photos and filenames match character identity; both sprites face right:
+Only Mario and Luigi use photo sprites (Peach, Daisy, Bowser and Waluigi are procedural voxel art in every game); both photos face right and filenames match character identity:
 
 - `assets/mario.jpg`: cyan figure, letter **M** -> `public/sprites/mario.png` (460×768, cutout mirrored horizontally so it faces right; the M is drawn unmirrored)
 - `assets/luigi.jpg`: orange figure, letter **L** -> `public/sprites/luigi.png` (416×768; the photographed blue power glove is removed from the sprite — the source photo still contains it — and the game draws Luigi's glove)
@@ -221,12 +255,13 @@ python3 assets/cars/processed/verify_cars.py
 ## Known limitations
 
 - Local pass-and-play on one keyboard only; there is no online play, accounts, saved scores or gamepad support.
-- A full-size desktop keyboard with a numeric keypad is required for P2's action key in Block Bros. Brawl and Little Houses (`Num 0` / `Numpad0`); Gold Mountain needs only the arrow keys and `↑`. Mobile touchscreens are not playable.
-- Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
-- Little Houses: there is no auto-knock — doors only open for houses a player actually knocked, so a zero-knock round uses up the round with no house cleared and no score change. Shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; the red house is rolled once per match (Play Again rolls a fresh one).
+- A full-size desktop keyboard with a numeric keypad is required for P2's action key in Block Bros. Brawl, Little Houses and Mushroom Hunt (`Num 0` / `Numpad0`); Gold Mountain needs only the arrow keys and `↑`. Mobile touchscreens are not playable.
+- Block Bros. Brawl: Peach's Heart Wand deliberately deals less sustained damage than melee (range is her advantage, and a sleepy Peach stops firing); Bowser's Fire Flower is a shorter-range double-damage fireball and Waluigi's Racket is the longest but lightest melee poke; the Sleepy rule is deliberate; the Bob-omb is rare (it only rolls when a free spawn slot exists, so a full arena can go a long time without one) and its explosion never awards points.
+- Little Houses: there is no auto-knock — doors only open for houses a player actually knocked, so a zero-knock round uses up the round with no house cleared and no score change. Shiitake AI is direct chase plus a wall-detour sidestep, not full pathfinding (a hero in a spot reachable only by a long maze-like detour may make a shiitake pause before it turns); Peach's swat is a radial pulse, not a projectile; Bowser's Fire Burst is a slow heavy 2-damage pulse and Waluigi's Racket Whirl is a fast 1-damage long-reach swat; the red house is rolled once per match (Play Again rolls a fresh one).
 - Gold Mountain: driving is strictly lane-grid (centre-to-centre), with no jump, gravity or free movement — turns use a short fresh-press turn buffer (160 ms) / corner-snap window: a tapped direction takes priority over still-held keys until it executes or expires (even if released while forward is held), then held keys steer toward the next junction; pause, blur and round resets clear pending taps. The opposite direction reverses mid-lane, and releasing the keys lets the car roll straight to the next wall. All 3 exits are on the top underground row (no exit near a start). Three turtle karts are always active and chase cell-by-cell along the maze graph (they cannot be harmed and there is no attack key); a landed hit triggers a 3 s WAIT. Cars are small procedural 3-view sprites (side 80×38, rear/front 48×46) with drivers baked in — the `public/sprites/cars/` photo cutouts are not loaded in gameplay. The side view mirrors when driving left (so Daisy's `106` plate mirrors too). The last round adds ~3.2 s of round-over/match-over banners before results. The boot-failure card shares the other games' untested-in-browser pattern; SFX were not audibly checked in headless QA.
+- Mushroom Hunt: bottom-row houses (5–8) have south-facing doors, so reaching them means walking around the house through its side strips (decorative fences/hedges/planters have no collision). Houses close and restock every round; each hero can safely knock only once per round, and a second press or an open house is an attack. Collection is sticky (the hero who started keeps it while in range; stepping out resets progress to 0). The debug `attack(hero)` helper always applies the penalty even at a valid door. The action key is edge-triggered so holding it cannot repeat-fire.
 - Boo Phantoms deliberately fly through platforms. Ground enemies can occasionally hop in place under some platforms (accepted AI edge case); Bob-ombs never hop.
 - The page prompts before leaving mid-round, but browser-reserved shortcuts cannot be blocked outright.
-- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`, `window.__goldMountainDebug`) exist only under `npm run dev`; they are not installed in production builds.
+- Dev-only debug hooks (`window.__minigameDebug`, `window.__platformerDebug`, `window.__littleHousesDebug`, `window.__goldMountainDebug`, `window.__mushroomHuntDebug`) exist only under `npm run dev`; they are not installed in production builds.
 - If the Phaser vendor chunk itself fails to load once, a page reload may be needed before starting again; a failed game chunk is retried automatically.
 - Sprite edges are slightly soft at 1:1 because they come from phone photos; invisible at in-game size. Luigi's arm ends at a clean sleeve cut where the photographed glove was removed (the drawn weapon covers that side at rest). The reference car cutouts have mirror-imaged decals (e.g. "HOT", "106"); Gold Mountain's side-view cars flip horizontally when driving left, mirroring Daisy's `106` plate.
