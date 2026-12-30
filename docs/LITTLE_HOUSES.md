@@ -19,15 +19,16 @@ after Block Bros. Brawl which stays the default). Two players share one keyboard
 | File | Role |
 | --- | --- |
 | `index.ts` | `littleHousesGame: MinigameDefinition` (metadata, `usesRoundLength: false`, `sideKeys`, `controls`, Node-import-safe `create`), season resolution per match, lazy Phaser + scene import, boot-failure fallback card + cache-busted chunk retry, Phaser 3.90 visibility-listener leak cleanup, dev-only `window.__littleHousesDebug` |
-| `rules.ts` | Pure constants + helpers: town grid (20 lots, 19 houses, plaza, doors, knock radius), collision/movement, seasons, phases/timings, HUD helpers, red-house pick, per-player knock state/opening/outcome/finder/status helpers, per-door shiitake rolls, shiitake count/HP/spawns, swat table + radial hit test, detour planner for blocked chasers, score outcomes (kill/found/wipe), contact windup, input sides |
-| `rules.test.ts` | 47 pure tests (town grid, collision, input, seasons, knocking/opening/outcomes/status, zero-knock rounds, rounds/timers/HUD, spawns, swat/balance, detour planning) |
-| `art.ts` | Procedural pixel art textures: seasonal backdrop (roads, lots, gardens, backyards, plaza), 6 house palettes × 4 seasons, cleared overlay, fountain, door glow, hero weapons/FX, shiitake, red mushroom, weather sprites |
-| `scene.ts` | `LittleHousesScene` (Phaser.Scene): phase machine, input, players, shiitakes, red mushroom, FX, weather, HUD push, debug API |
-| `sfx.ts` | Try/catch-guarded WebAudio synth SFX (knock, door, spawn, slash/whoosh/wand/hammer, hit, pop, puff, hurt, KO, respawn, fanfare, bonus, sad, tick, time-up) |
+| `rules.ts` | Pure constants + helpers: town grid (20 lots, 19 houses, plaza, doors, knock radius), collision/movement, seasons, phases/timings, HUD helpers, red-house pick, per-player knock state/opening/outcome/finder/status helpers, per-door shiitake rolls, shiitake count/HP/spawns, swat table (6 heroes) + radial hit test + swat knockback helpers, detour planner for blocked chasers, score outcomes (kill/found/wipe), contact windup, input sides |
+| `rules.test.ts` | 50 pure tests (town grid, collision, input for all 6 heroes, seasons, knocking/opening/outcomes/status, zero-knock rounds, rounds/timers/HUD with 6 keys, spawns, swat table/balance/knockback for Bowser & Waluigi, detour planning) |
+| `art.ts` | Procedural pixel art textures: seasonal backdrop (roads, lots, gardens, backyards, plaza), 6 house palettes × 4 seasons, cleared overlay, fountain, door glow, 6 hero sprites (Peach/Daisy via platformer `drawHeroArt`; Bowser & Waluigi self-contained blocky voxel art in this file), hero weapons/FX (sword/glove/wand/hammer/flame/racket + slash/shock/heart pulse/flower shock/fire burst/fire jet/racket whirl), shiitake, red mushroom, weather sprites |
+| `scene.ts` | `LittleHousesScene` (Phaser.Scene): phase machine, input, players (all 6 heroes), shiitakes, red mushroom, FX, weather, HUD push, debug API |
+| `sfx.ts` | Try/catch-guarded WebAudio synth SFX (knock, door, spawn, slash/whoosh/wand/hammer/fire-burst/racket, hit, pop, puff, hurt, KO, respawn, fanfare, bonus, sad, tick, time-up) |
 
-Hero art reuses `drawHeroArt` from `src/games/platformer/hero-art.ts` for Peach and Daisy; Mario and Luigi
-load `/sprites/mario.png` and `/sprites/luigi.png` unchanged. No new dependencies, no external assets or
-network.
+Hero art: Peach and Daisy reuse `drawHeroArt` from `src/games/platformer/hero-art.ts`; Mario and Luigi
+load `/sprites/mario.png` and `/sprites/luigi.png` unchanged; **Bowser and Waluigi are drawn procedurally
+inside `little-houses/art.ts`** (4 px voxel blocks, same blocky Minecraft style and 80 px town display height
+as the other heroes, no dependency on platformer files). No new dependencies, no external assets or network.
 
 ## Lobby metadata & controls
 
@@ -43,8 +44,14 @@ controls: {
   luigi: { move: 'Move', jump: '', attack: 'Knock / Swat' },
   peach: { move: 'Move', jump: '', attack: 'Knock / Swat' },
   daisy: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+  bowser: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+  waluigi: { move: 'Move', jump: '', attack: 'Knock / Swat' },
 },
 ```
+
+Tagline: `Knock on doors, swat shiitake and find the red mushroom — but never squish it!` Description
+mentions all six heroes and their signature weapons (sword, power glove, heart wand, flower hammer,
+Bowser's Fire Burst, Waluigi's Racket Whirl).
 
 - ROUND LENGTH is hidden in the lobby while Little Houses is selected and the results kicker omits the
   duration (`ROUND COMPLETE · NORMAL · SPRING`). Difficulty and season stay visible and are honored.
@@ -53,9 +60,9 @@ controls: {
   the other hero.`
 - **Input (physical `event.code`, capture-phase window listeners):** P1 left side = `KeyW` `KeyA` `KeyS`
   `KeyD` move, `KeyF` action; P2 right side = `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` move, `Numpad0`
-  action. The two sides map to `config.leftHero` (P1) and `config.rightHero` (P2) — any of the 12 ordered
-  rosters works; characters, weapons, HP and scores stay with the hero, keys and spawn/respawn positions
-  follow the side.
+  action. The two sides map to `config.leftHero` (P1) and `config.rightHero` (P2) — any of the 30 ordered
+  rosters (6 heroes) works; characters, weapons, HP and scores stay with the hero, keys and spawn/respawn
+  positions follow the side.
 - Movement is 4-directional at 220 px/s; diagonals are normalized (each axis × 1/√2). Facing flips with the
   last horizontal direction (P1 starts facing right, P2 facing left).
 - While the scene is active, keydown ignores `ctrlKey/metaKey/altKey` chords and calls `preventDefault()`
@@ -80,7 +87,8 @@ controls: {
 
 - HUD via `ctx.updateHud`: `timeLeftMs` = current phase clock (pick counts down from 20000, fight from
   15000, red from 10000; intro shows the full 20000; knock/noKnock/fightEnd/redBonus/redWipe/ending show 0),
-  `score`/`hp`/`maxHp` keyed by all four heroes (inactive zero, active 5 max hearts). HUD pushes happen on
+  `score`/`hp`/`maxHp` keyed by all six heroes (inactive zero, active 5 max hearts; engine HUD binds the
+  active pair in side order with hero colours). HUD pushes happen on
   every frame (the engine diffs DOM) and immediately on score/HP changes. When the second knock opens the
   doors early the pick countdown stops and the doors-open beat pushes `timeLeftMs: 0` (`00:00`).
 - Final result: `ctx.finish(makeResult(score, hp, maxHp, { leftHero, rightHero }, reason))` called exactly
@@ -176,17 +184,31 @@ controls: {
 
 ### Swat table (`SWAT`, radial top-down hit zone around the hero's feet)
 
-| Hero | Weapon | Damage | Cooldown | Reach (+8 px target pad) | Visual |
-| --- | --- | --- | --- | --- | --- |
-| Mario | Sword | 1 | 300 ms | 74 px | held sword swing + cyan slash arc |
-| Luigi | Power Glove | 2 | 600 ms | 64 px | held glove thrust + blue shockwave |
-| Peach | Heart Wand | 1 | 420 ms | 88 px | held wand wave + pink heart pulse ring |
-| Daisy | Flower Hammer | 2 | 650 ms | 80 px | held hammer smash + gold petal shockwave |
+| Hero | Weapon | Damage | Cooldown | Reach (+8 px target pad) | Knockback (shiitake / red) | Kind | Visual |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Mario | Sword | 1 | 300 ms | 74 px | 230 / 150 px/s (base) | `melee` | held sword swing + cyan slash arc |
+| Luigi | Power Glove | 2 | 600 ms | 64 px | 230 / 150 px/s (base) | `melee` | held glove thrust + blue shockwave |
+| Peach | Heart Wand | 1 | 420 ms | 88 px | 230 / 150 px/s (base) | `pulse` | held wand wave + pink heart pulse ring |
+| Daisy | Flower Hammer | 2 | 650 ms | 80 px | 230 / 150 px/s (base) | `melee` | held hammer smash + gold petal shockwave |
+| Bowser | Fire Burst | 2 | 680 ms | 86 px | 380 / 248 px/s (strong) | `burst` | held Fire Flower + radial orange/red/yellow flame ring + forward flame jet from mouth + ember burst |
+| Waluigi | Racket Whirl | 1 | 340 ms | 96 px | 270 / 176 px/s (light-medium) | `whirl` | held purple/yellow racket + spinning purple/yellow racket-arcs whirl (with yellow balls) + spark burst |
 
+- **Existing four heroes are unchanged** (`SWAT` entries keep exactly their name/cooldown/damage/reach/
+  swingMs/kind and base 230 px/s shiitake knockback = 150 px/s red knockback). New heroes use the optional
+  `SwatSpec.knockback` field (shiitake px/s, default `SHIITAKE_KNOCKBACK_SPEED = 230`); pure helpers
+  `swatKnockback(hero)` and `swatRedKnockback(hero)` (base `RED_KNOCKBACK_SPEED = 150` scaled by the
+  knockback ratio) drive `damageShiitakeInternal` / `damageRedInternal` in the scene.
+- **New hero balance:** Bowser's Fire Burst is a slow heavy radial pulse — 2 dmg kills normal-HP (3)
+  shiitake in 2 swats ~680 ms apart, wider than Mario (`86 > 74`) with the strongest knockback (380 px/s),
+  so it also sweeps 2–3 clustered shiitake at once; Waluigi's Racket Whirl is the fastest long-reach swatter
+  — 1 dmg, 340 ms cooldown and 96 px reach (> Peach's 88), killing normal-HP shiitake in 3 swats ~680 ms
+  apart with light-medium knockback (270 px/s). Both stay inside the validation envelope (cooldown
+  250–700 ms, damage 1–2, reach 60–100 px, swingMs ≤ cooldownMs) and neither has a special red-mushroom
+  rule: both can still squish the red mushroom and wipe their own score.
 - A swat hits **every** active shiitake (and the red mushroom) inside the radial reach, at most once per
   swing (per-target `hitIds`/`redHit`); swings are independent of facing; no friendly fire; holding the
-  action key repeats on the cooldown. Harmless swats (pick phase, nothing in reach) animate and take the
-  cooldown but deal no damage.
+  action key repeats on the cooldown. Harmless swats (pick phase, nothing in reach) animate (including the
+  signature Bowser/Waluigi FX) and take the cooldown but deal no damage.
 - **Balance:** 2–4 shiitake per wrong house, +20 each (max 80 per fight); the red bonus is 300 = 15 kills,
   bigger than any single fight and roughly 3–4 perfect rounds, but a 10-round match can yield up to 800
   shiitake points, so it is a huge swing rather than an automatic win if the other hero has been farming.
@@ -313,13 +335,34 @@ Weather is cosmetic only; it never changes hit zones, timings or AI.
   are always legible on cream door badges. A pending knock wobbles the house/door for 320 ms and shows the
   door knock badges; the doors-open beat shakes each opened house and overlays a procedural open-doorway
   texture (`TEX.doorOpen`, warm light spilling out) for the 450 ms before the `EMPTY` overlay/spawns.
-- Heroes: 80 px tall (smaller than the platformer's 124 px so the town reads well), each with ground shadow,
-  always-visible held weapon (sword / drawn blue power glove / heart wand / flower hammer), hero-tinted
-  facing chevron, 80 px swing animation + weapon FX, invulnerability blink, white hurt flash, KO hide and
-  respawn sparkle, and a `P1`/`P2` + hero-name chip above the head (the right chip lifts 20 px when both
-  heroes stand together so they stay readable). Dead heroes hide sprite, weapon, cue, shadow and chip.
-  All four base sprites are canonically right-facing; body & held weapon flip with facing (`flipX`), and
-  the held weapon sits at the hero's feet-relative rest pose, mirrored on the left.
+- Heroes (6): all displayed at 80 px tall (scaled from a 128 px-tall texture by `HERO_DRAW_H / height` so
+  every hero shares town scale; smaller than the platformer's 124 px so the town reads well), each with
+  ground shadow, always-visible held weapon (sword / drawn blue power glove / heart wand / flower hammer /
+  **Bowser's Fire Flower** / **Waluigi's purple-yellow racket**), hero-tinted facing chevron, swing
+  animation + weapon FX, invulnerability blink, white hurt flash, KO hide + respawn sparkle, and a
+  `P1`/`P2` + hero-name chip above the head using engine `PLAYERS` names/colours (the right chip lifts
+  20 px when both heroes stand together so they stay readable). Dead (KO/out) heroes hide sprite, weapon,
+  cue, shadow and chip; living heroes keep the same idle/move/hop/swat/procedural-bob visuals in the red
+  phase too. All six sprites are canonically right-facing; body & held weapon flip with facing (`flipX`),
+  and the held weapon sits at the hero's feet-relative rest pose, mirrored on the left.
+- **Bowser sprite** (`lh-hero-bowser`, 96×128 canvas = 24×32 blocks of 4 px, self-contained in
+  `art.ts`, displayed ~60 px wide → hulking silhouette): orange body, dark-green shell with cream rim and
+  cream spikes around the shoulders/sides, red mane tuft and angry red brows, cream horns, big snout with
+  nostrils/mouth/white teeth, red eyes, tan segmented belly plates, black spiked cuffs on both wrists,
+  orange legs and three-clawed cream feet.
+- **Waluigi sprite** (`lh-hero-waluigi`, 80×128 canvas = 20×32 blocks of 4 px, self-contained in `art.ts`,
+  displayed ~50 px wide → tall lanky silhouette): purple cap with yellow inverted-L `Γ` emblem and brim,
+  pointy ears, long pale face with angry eyes, pink nose, jagged black mustache, dark shirt, purple
+  overalls bib/straps with two yellow buttons, white gloves, long thin purple legs, pointy purple shoes
+  with yellow tips.
+- **Signature swat visuals:** Bowser's held Fire Flower (`lh-flame`, 40×48) swings forward on a swat while
+  `lh-fire-burst` (200×200 orange/red/yellow radial flame ring with flame tongues, ~98 px outer radius)
+  expands around his feet, `lh-fire-jet` (112×56 additive flame cone, flipped by facing) shoots forward
+  from his mouth, and ember blocks burst out; Waluigi's held racket (`lh-racket`, 64×64 purple frame +
+  yellow strings) swings while `lh-racket-whirl` (200×200, two opposite purple/yellow racket arcs with
+  yellow balls) spins 300° around him over 280 ms and yellow/purple sparks burst out. Existing four
+  heroes' swing FX are untouched. No separate weapon pickup system: every hero always holds their weapon
+  (same always-held pattern as before), and the new FX also play for harmless pick-phase swats.
 - Shiitake: 64×60 canvas (57×52 displayed) warm-brown spotted cap, tan stem, angry brows/eyes, dark feet,
   waddle-hop bob, HP pip blocks, white hit flash, `!` bubble + filling windup bar (yellow → red > 70 %),
   knockback squash and poof/`+20` on death.
@@ -356,8 +399,8 @@ interface LittleHousesDebugApi {
 - Live snapshot (`{ phase, round, phaseTimeLeftMs, resolvedSeason, leftHero, rightHero, sides, scores, hp,
   maxHp, redHouseId, redRevealed, finder, houses, players, shiitakes, redMushroom, lastReason, input, knocks,
   lockedIn, knockOrder, openedHouses, pickOutcome, paused, ended, difficulty }`):
-  - `knocks`: all four hero keys → pending knock house number or `null` (inactive heroes always `null`);
-    reset every round. `lockedIn`: all four hero keys → boolean (`knocks[hero] !== null`).
+  - `knocks`: all six hero keys → pending knock house number or `null` (inactive heroes always `null`);
+    reset every round. `lockedIn`: all six hero keys → boolean (`knocks[hero] !== null`).
   - `knockOrder`: sides in registration order (`['left']`, `['left', 'right']`, `['right', 'left']`; left
     is registered before right within a frame, so a true same-frame tie is `['left', 'right']`).
   - `openedHouses`: unique house numbers resolved by the latest doors-open beat (empty before it and after
@@ -371,7 +414,8 @@ interface LittleHousesDebugApi {
     (`x/y` = feet/ground position; `hp` 0 while dead).
   - `shiitakes`: `[{ id, x, y, hp, maxHp, state: 'active' | 'dying', facing, contact: Record<PlayerId, number> }]`.
   - `redMushroom`: `{ x, y, hp, maxHp, alive }` or `null` (remains with `alive: false` during the wipe beat).
-  - `scores`/`hp`/`maxHp`: all four hero keys, inactive zero.
+  - `scores`/`hp`/`maxHp`: all six hero keys, inactive zero. `players[].weapon` is the `SWAT` name
+    (`Fire Burst` / `Racket Whirl` for the new heroes) and `heldTexture` is `lh-flame` / `lh-racket`.
   - `input`: `{ held: string[], left: SideInput, right: SideInput }` (`{ up, down, left, right, action }`).
 - Booting/destroyed snapshot: `{ phase: 'booting' | 'destroyed', paused, ended, resolvedSeason, leftHero,
   rightHero, sides, roster }` (season and roster are resolved before Phaser finishes booting, so the initial
@@ -394,27 +438,30 @@ interface LittleHousesDebugApi {
 
 ## Tests
 
-`npm test` → **175 tests** passing: 31 `src/engine/config.test.ts` + 9 `src/engine/registry.test.ts`
-(registry order `['platformer', 'little-houses']`, platformer metadata untouched, Little Houses metadata/
-sideKeys/controls/rows/hint) + 88 `src/games/platformer/rules.test.ts` (untouched) +
-**47 `src/games/little-houses/rules.test.ts`**. The 47 pure tests cover: 20-lot grid/19 unique numbered
-houses/plaza cell/numbering skip/layout validation/lookup+variants; spawns walkable & fountain; movement
-blocking/sliding, bounds clamping, nudge, 4-dir + normalized diagonals, facing, physical key mapping per
-side/hero; season resolution + copy; uniform red-house pick; nearest uncleared house in radius, cleared
-exclusion, tie-break; action outcome per phase (knock/puff/swat/none); per-player `canKnock` (pick only,
-independent locks); unique `collectOpenedHouses` (same-house dedupe, first-knocked order);
-`shouldOpenDoors` (both knocked early / timeout with a knock / never with zero knocks);
-`resolvePickOutcome` (none / single wrong / dual wrong / red only / red + wrong combined);
-`finderFor` (first knocker on same-red ties, P2-first order, true tie → P1/left, null when red not knocked);
-`rollShiitakeCounts` (independent 2–4 per door, dedupe, seeded); `pickStatusText` (nobody/one/both knocked);
-10 zero-knock rounds consuming all rounds and ending; timings (`DOOR_OPEN_MS` 450, `KNOCK_HOP_MS` 300,
-`NO_KNOCK_MS` 700, `PHASE_MS.knock`/`PHASE_MS.noKnock`) / rounds 1..10 / HUD clock / chip copy (`DOORS
-OPEN!`, `NO KNOCKS!`) / contact windup / contact progress; HUD builder (all four keys, inactive zeros);
-shiitake count endpoints/range, HP per difficulty, spawn positions walkable/clear/spread + door-camping
-fallback, red spawn/wander bounds, detour planning; swat table, radial hit test, kill points, balance
-(+300 = 15 kills, single-fight bounds), score outcomes for kills/found/wipe, and ending reasons. All
-auto-knock helpers/tests (`pickRandomUncleared`, `autoKnockSide`, `knockOutcome`, `KNOCK_LOCK_MS`) are
-removed.
+`npx vitest run src/games/little-houses` → **50 tests** passing in `src/games/little-houses/rules.test.ts`
+(the whole-repo `npm test` count also includes engine/platformer/gold-mountain suites owned by other passes).
+The 50 pure tests cover: 20-lot grid/19 unique numbered houses/plaza cell/numbering skip/layout
+validation/lookup+variants; spawns walkable & fountain; movement blocking/sliding, bounds clamping, nudge,
+4-dir + normalized diagonals, facing, physical key mapping per side/hero (including Bowser/Waluigi on
+either side, inactive new heroes get no input); season resolution + copy; uniform red-house pick; nearest
+uncleared house in radius, cleared exclusion, tie-break; action outcome per phase (knock/puff/swat/none);
+per-player `canKnock` (pick only, independent locks); unique `collectOpenedHouses` (same-house dedupe,
+first-knocked order); `shouldOpenDoors` (both knocked early / timeout with a knock / never with zero
+knocks); `resolvePickOutcome` (none / single wrong / dual wrong / red only / red + wrong combined, including
+Bowser/Waluigi finders); `finderFor` (first knocker on same-red ties, P2-first order, true tie →
+P1/left, null when red not knocked); `rollShiitakeCounts` (independent 2–4 per door, dedupe, seeded);
+`pickStatusText` (nobody/one/both knocked); 10 zero-knock rounds consuming all rounds and ending; timings
+(`DOOR_OPEN_MS` 450, `KNOCK_HOP_MS` 300, `NO_KNOCK_MS` 700, `PHASE_MS.knock`/`PHASE_MS.noKnock`) / rounds
+1..10 / HUD clock / chip copy (`DOORS OPEN!`, `NO KNOCKS!`) / contact windup / contact progress; HUD
+builder (all six keys incl. Bowser/Waluigi active pair, inactive zeros); shiitake count endpoints/range, HP
+per difficulty, spawn positions walkable/clear/spread + door-camping fallback, red spawn/wander bounds,
+detour planning; swat table for all six heroes (exact values for the unchanged four + Fire Burst/Racket
+Whirl specs), per-entry validation envelope + new-hero viability, radial hit tests at 94 px (Bowser) and
+104 px (Waluigi), knockback helpers (`swatKnockback`/`swatRedKnockback`, base heroes unchanged, Bowser >
+Waluigi > base), kill points, balance (+300 = 15 kills, single-fight bounds), score outcomes for
+kills/found/wipe including Bowser/Waluigi, six-key hero maps/rosters, and ending reasons for all six hero
+names. All auto-knock helpers/tests (`pickRandomUncleared`, `autoKnockSide`, `knockOutcome`,
+`KNOCK_LOCK_MS`) remain removed.
 
 ## Browser QA summary (dev :5202 + preview :4197, headless Chromium `--enable-gpu --use-angle=gl`)
 
@@ -470,6 +517,44 @@ fight, no-knock banner, round-2 intro, red pending/mixed/redBonus/redWipe/result
 same-frame, paused waiting/open beat/fight/red, 10-empty-round results, Brawl smoke; prod: P1 pending,
 doors-open, fight, timeout pending/open/fight, no-knock, round-2 intro).
 
+### Six-hero update QA (Bowser + Waluigi, dev :5227 headless Chromium `--enable-gpu --use-angle=gl`)
+
+- Lobby: all six hero radios render in both P1/P2 rows (`MARIO Sword`, `LUIGI Power Glove`, `PEACH Heart
+  Wand`, `DAISY Flower Hammer`, `BOWSER Fire Flower`, `WALUIGI Racket`); selecting Bowser + Waluigi shows
+  `W A S D Move` / `F Knock / Swat` and `← ↑ ↓ → Move` / `Num 0 Knock / Swat` cards and the description
+  mentions six heroes and both new weapons; roster swaps (e.g. Waluigi + Peach, Bowser + Luigi) auto-check
+  the radio rows and start the matching pair.
+- In-game (Bowser + Waluigi, summer and spring): both procedural sprites render at 80 px town scale with
+  readable silhouettes, P1/P2 + hero-name chips (`P1 BOWSER`, `P2 WALUIGI`) and orange/purple engine HUD
+  colours; held Fire Flower (`lh-flame`) and racket (`lh-racket`) visible, flip with facing; `snapshot()`
+  reports `weapon: 'Fire Burst'` / `'Racket Whirl'`. Real keys: P1 WASD moved and flipped (D +69.6 px
+  facing right, A back facing left `flipX: true`, W −21 px); P2 arrows moved and flipped (Left −69.7 px,
+  Up −21 px). Pick-phase harmless swats with real F/Num 0 showed the Fire Burst ring + flame jet and the
+  Racket Whirl arc, with cooldowns 680/340 ms.
+- Real keys at doors: P1 F knocked wrong house 7 (pending, locked in, phase stayed `pick`), P2 Num 0
+  knocked wrong house 8 → `DOORS OPEN!` with `openedHouses [7, 8]`, `knockOrder ['left','right']`, then a
+  7-shiitake normal fight (3 HP each). Bowser's Fire Burst with real F at 62 px hit for 2 (`hp 3 → 1`) and
+  killed 3 clustered shiitake at once (+60, `hp 0`, cooldown 530 ms after 150 ms); Waluigi's Racket Whirl
+  with real Num 0 killed at 76 px (+20 to Waluigi); HUD showed `BOWSER 60 PTS` / `WALUIGI 20 PTS`; round 2
+  kept scores 60–80.
+- Red flows: red house 10 found by Bowser with Waluigi opening wrong house 11 → red phase 10 s with 4
+  wrong-door shiitake active, `FOUND BY BOWSER!` chip, both heroes standing by the red mushroom; timer
+  expired with red at 3 HP alive → +300 Bowser (360–80), results `WINNER: BOWSER`,
+  `Red mushroom found by Bowser!`. Separate run: Bowser knocked red 15, Waluigi knocked wrong 11; Waluigi
+  first earned +20 on a wrong-door shiitake (20–0), then three real Num 0 Racket Whirl swats at red took
+  it 3→2→1→0 → `redWipe`, Waluigi's 20 wiped to 0, Bowser untouched at 0 → results `DRAW!`, reason
+  `Red mushroom squished by Waluigi!`. Play Again with Bowser + Waluigi started a fresh round 1 with 0–0,
+  no cleared houses, new red house and the same roster; Change Settings → Waluigi + Peach started with
+  `lh-racket` + `lh-wand` and purple/pink HUD; another lobby pick Bowser + Luigi started with `lh-flame` +
+  `lh-glove` and orange/green HUD.
+- Dev run had 0 console errors/warnings/pageerrors and 0 failed/404 requests. Screenshots:
+  `/tmp/opencode/lh6-lobby-bowser-waluigi.png`, `lh6-start-bowser-waluigi.png`, `lh6-start-zoom.png`,
+  `lh6-fx-bowser-close.png`, `lh6-fx-waluigi-close.png`, `lh6-fight-start.png`,
+  `lh6-fight-bowser-fireburst.png`, `lh6-fight-waluigi-whirl.png`, `lh6-fight-after-kills.png`,
+  `lh6-red-phase.png`, `lh6-red-phase-heroes.png`, `lh6-results-survive.png`, `lh6-red2-wipe-hit.png`,
+  `lh6-red2-wipe.png`, `lh6-results-redwipe.png`, `lh6-swap-waluigi-peach.png`,
+  `lh6-swap-bowser-luigi.png`. Production build/preview was not re-run in this six-hero pass.
+
 ## Deviations, shortcuts & known limitations
 
 - **Hero height 80 px** (within the requested 76–92 px) and weapon grip/pose data are town-scale
@@ -492,7 +577,21 @@ doors-open, fight, timeout pending/open/fight, no-knock, round-2 intro).
   doors/numbers.
 - **No auto-knock**: doors open only for houses a player actually knocked; a zero-knock timeout always
   burns the round with no house cleared and no score change (10 such rounds → `10 rounds complete`).
-- **No projectile**: Peach's swat is a radial heart pulse (as specified), not a projectile.
+- **No projectile**: Peach's swat is a radial heart pulse (as specified), not a projectile. Bowser's Fire
+  Burst and Waluigi's Racket Whirl are likewise radial top-down swats matching `SWAT` reach (the flame jet
+  and spinning racket arcs are cosmetic FX that follow facing/spin; they do not travel, linger or hit
+  outside the radial reach).
+- **Bowser/Waluigi cues**: held Fire Flower (`lh-flame`) and racket (`lh-racket`) are always-visible
+  character cues consistent with the other heroes' always-held weapons; there is no separate weapon pickup.
+  Little Houses has no Sleepy rule and no red-only hero pose — in the red phase both new heroes use the
+  same idle/move/hop/swat/flip/hurt/KO/respawn visuals as the existing four, with their hero-coloured FX.
+  Bowser's stronger and Waluigi's lighter-medium knockback apply to both shiitake and the red mushroom via
+  `swatKnockback`/`swatRedKnockback`. Existing four heroes' SWAT values, FX and balance are unchanged.
+- **6-hero scope**: only `src/games/little-houses/**` and this doc were changed in the six-hero pass;
+  README/AGENTS.md/ENGINE_CONTRACT.md/other games were left to the engine/roster pass. Little Houses
+  re-ran `npx vitest run src/games/little-houses` (50/50) and dev-browser QA on its own port :5227; the
+  production build/preview and the full-repo typecheck depend on the concurrent engine/platformer/gold-
+  mountain updates.
 - **Shiitake AI** is direct chase plus wall detour (no full pathfinding). In open lanes and around every
   house it reaches the heroes; a hero standing in a spot reachable only by a very long maze-like detour
   could still make a mushroom pause before it flips detour direction.

@@ -36,6 +36,8 @@ import {
   SPAWN_AVOID_DIST,
   SPAWNS,
   SPAWN_FACING,
+  RED_KNOCKBACK_SPEED,
+  SHIITAKE_KNOCKBACK_SPEED,
   SWAT,
   SWAT_REACH_PAD,
   TOTAL_ROUNDS,
@@ -82,11 +84,14 @@ import {
   shiitakeKillPoints,
   sideInput,
   spawnShiitakePositions,
+  swatKnockback,
+  swatRedKnockback,
   targetInSwatRange,
   targetsInSwatRange,
   validateTownLayout,
   type KnockState,
 } from './rules';
+import { PLAYER_IDS } from '../../engine/config';
 
 /** Deterministic LCG so shuffled spawn picks are repeatable. */
 function seeded(seed: number): () => number {
@@ -237,6 +242,15 @@ describe('movement & collision', () => {
     expect(byHero.daisy).toEqual(sideInput(held, 'right'));
     expect(byHero.mario).toEqual({ up: false, down: false, left: false, right: false, action: false });
     expect(byHero.luigi).toEqual({ up: false, down: false, left: false, right: false, action: false });
+    expect(byHero.bowser).toEqual({ up: false, down: false, left: false, right: false, action: false });
+    expect(byHero.waluigi).toEqual({ up: false, down: false, left: false, right: false, action: false });
+    // New heroes drive the same side keys: Bowser on P1, Waluigi on P2 (and swapped).
+    const bowserLeft = heroInput(held, { leftHero: 'bowser', rightHero: 'waluigi' });
+    expect(bowserLeft.bowser).toEqual(sideInput(held, 'left'));
+    expect(bowserLeft.waluigi).toEqual(sideInput(held, 'right'));
+    const waluigiLeft = heroInput(held, { leftHero: 'waluigi', rightHero: 'bowser' });
+    expect(waluigiLeft.waluigi).toEqual(sideInput(held, 'left'));
+    expect(waluigiLeft.bowser).toEqual(sideInput(held, 'right'));
     // P and Escape are never gameplay keys.
     const pauseKeys = new Set(['KeyP', 'Escape', 'KeyS', 'ArrowUp']);
     expect(sideInput(pauseKeys, 'left')).toMatchObject({ up: false, down: true, action: false });
@@ -519,29 +533,37 @@ describe('rounds, timers & HUD clock', () => {
     expect(advanceContactWindup(500, false, 10)).toEqual({ windupMs: 0, triggered: false });
   });
 
-  it('builds the HUD with all four hero keys: active heroes live, inactive zeroed', () => {
+  it('builds the HUD with all six hero keys: active heroes live, inactive zeroed', () => {
     const score = heroMap(0);
     score.peach = 60;
     score.mario = 999;
     score.luigi = 777;
+    score.bowser = 42;
     const hp = heroMap(0);
     hp.peach = 3;
     hp.daisy = 5;
     hp.luigi = 4;
+    hp.waluigi = 2;
     const hud = buildHud('fight', 9000, score, hp, { leftHero: 'peach', rightHero: 'daisy' });
     expect(hud).toEqual({
       timeLeftMs: 9000,
-      score: { mario: 0, luigi: 0, peach: 60, daisy: 0 },
-      hp: { mario: 0, luigi: 0, peach: 3, daisy: 5 },
-      maxHp: { mario: 0, luigi: 0, peach: 5, daisy: 5 },
+      score: { mario: 0, luigi: 0, peach: 60, daisy: 0, bowser: 0, waluigi: 0 },
+      hp: { mario: 0, luigi: 0, peach: 3, daisy: 5, bowser: 0, waluigi: 0 },
+      maxHp: { mario: 0, luigi: 0, peach: 5, daisy: 5, bowser: 0, waluigi: 0 },
     });
     const initial = initialHud({ leftHero: 'mario', rightHero: 'luigi' });
     expect(initial).toEqual({
       timeLeftMs: 20000,
-      score: { mario: 0, luigi: 0, peach: 0, daisy: 0 },
-      hp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
-      maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0 },
+      score: { mario: 0, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+      hp: { mario: 5, luigi: 5, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
+      maxHp: { mario: 5, luigi: 5, peach: 0, daisy: 0, bowser: 0, waluigi: 0 },
     });
+    // Bowser + Waluigi are a valid active pair: their HUD entries carry live values.
+    const newPair = buildHud('fight', 5000, { ...heroMap(0), bowser: 80, waluigi: 20 }, { ...heroMap(0), bowser: 4, waluigi: 5 }, { leftHero: 'bowser', rightHero: 'waluigi' });
+    expect(newPair.score.bowser).toBe(80);
+    expect(newPair.score.waluigi).toBe(20);
+    expect(newPair.hp).toMatchObject({ bowser: 4, waluigi: 5, mario: 0 });
+    expect(newPair.maxHp).toMatchObject({ bowser: 5, waluigi: 5, peach: 0 });
   });
 });
 
@@ -652,21 +674,74 @@ describe('shiitake spawns & difficulty', () => {
 });
 
 describe('swat weapons & balance', () => {
-  it('uses the spec swat table for all four heroes', () => {
-    expect(SWAT.mario).toMatchObject({ cooldownMs: 300, damage: 1, reach: 74, kind: 'melee' });
-    expect(SWAT.luigi).toMatchObject({ cooldownMs: 600, damage: 2, reach: 64, kind: 'melee' });
-    expect(SWAT.peach).toMatchObject({ cooldownMs: 420, damage: 1, reach: 88, kind: 'pulse' });
-    expect(SWAT.daisy).toMatchObject({ cooldownMs: 650, damage: 2, reach: 80, kind: 'melee' });
+  it('uses the spec swat table for all six heroes (existing four unchanged)', () => {
+    expect(SWAT.mario).toEqual({ name: 'Sword', cooldownMs: 300, damage: 1, reach: 74, swingMs: 230, kind: 'melee' });
+    expect(SWAT.luigi).toEqual({ name: 'Power Glove', cooldownMs: 600, damage: 2, reach: 64, swingMs: 290, kind: 'melee' });
+    expect(SWAT.peach).toEqual({ name: 'Heart Wand', cooldownMs: 420, damage: 1, reach: 88, swingMs: 300, kind: 'pulse' });
+    expect(SWAT.daisy).toEqual({ name: 'Flower Hammer', cooldownMs: 650, damage: 2, reach: 80, swingMs: 340, kind: 'melee' });
+    expect(SWAT.bowser).toEqual({ name: 'Fire Burst', cooldownMs: 680, damage: 2, reach: 86, swingMs: 380, kind: 'burst', knockback: 380 });
+    expect(SWAT.waluigi).toEqual({ name: 'Racket Whirl', cooldownMs: 340, damage: 1, reach: 96, swingMs: 220, kind: 'whirl', knockback: 270 });
+    expect(Object.keys(SWAT).sort()).toEqual([...PLAYER_IDS].sort());
     expect(SWAT_REACH_PAD).toBe(8);
   });
 
-  it('hits radials targets within reach + pad regardless of facing, and misses outside', () => {
+  it('keeps every swat entry valid and both new heroes viable', () => {
+    for (const id of PLAYER_IDS) {
+      const spec = SWAT[id];
+      expect(spec.name.length).toBeGreaterThan(0);
+      expect(spec.cooldownMs).toBeGreaterThanOrEqual(250);
+      expect(spec.cooldownMs).toBeLessThanOrEqual(700);
+      expect(spec.damage).toBeGreaterThanOrEqual(1);
+      expect(spec.damage).toBeLessThanOrEqual(2);
+      expect(spec.reach).toBeGreaterThanOrEqual(60);
+      expect(spec.reach).toBeLessThanOrEqual(100);
+      expect(spec.swingMs).toBeGreaterThan(0);
+      expect(spec.swingMs).toBeLessThanOrEqual(spec.cooldownMs);
+    }
+    // DPS ceilings: Bowser hits harder and wider but slower than Luigi; Waluigi is the fastest long-reach swatter.
+    expect(SWAT.bowser.damage).toBe(2);
+    expect(SWAT.bowser.reach).toBeGreaterThan(SWAT.mario.reach);
+    expect(SWAT.bowser.cooldownMs).toBeGreaterThan(SWAT.daisy.cooldownMs);
+    expect(SWAT.waluigi.reach).toBeGreaterThan(SWAT.peach.reach);
+    expect(SWAT.waluigi.cooldownMs).toBeLessThan(SWAT.peach.cooldownMs);
+    expect(SWAT.waluigi.cooldownMs).toBeGreaterThan(SWAT.mario.cooldownMs);
+    // Normal-HP shiitake (3 HP): Bowser needs 2 swats (~680 ms apart), Waluigi 3 swats (~340 ms apart) — both kill fast.
+    expect(Math.ceil(3 / SWAT.bowser.damage)).toBe(2);
+    expect(Math.ceil(3 / SWAT.waluigi.damage)).toBe(3);
+    expect((Math.ceil(3 / SWAT.bowser.damage) - 1) * SWAT.bowser.cooldownMs).toBeLessThanOrEqual(1000);
+    expect((Math.ceil(3 / SWAT.waluigi.damage) - 1) * SWAT.waluigi.cooldownMs).toBeLessThanOrEqual(1000);
+  });
+
+  it('scales swat knockback: existing four keep base speed, Bowser strong, Waluigi light-medium', () => {
+    expect(SHIITAKE_KNOCKBACK_SPEED).toBe(230);
+    expect(RED_KNOCKBACK_SPEED).toBe(150);
+    for (const id of ['mario', 'luigi', 'peach', 'daisy'] as const) {
+      expect(swatKnockback(id)).toBe(SHIITAKE_KNOCKBACK_SPEED);
+      expect(swatRedKnockback(id)).toBe(RED_KNOCKBACK_SPEED);
+    }
+    expect(swatKnockback('bowser')).toBe(380);
+    expect(swatKnockback('waluigi')).toBe(270);
+    expect(swatKnockback('bowser')).toBeGreaterThan(swatKnockback('waluigi'));
+    expect(swatKnockback('waluigi')).toBeGreaterThan(SHIITAKE_KNOCKBACK_SPEED);
+    expect(swatRedKnockback('bowser')).toBeGreaterThan(RED_KNOCKBACK_SPEED);
+    expect(swatRedKnockback('waluigi')).toBeGreaterThan(RED_KNOCKBACK_SPEED);
+    expect(swatRedKnockback('bowser')).toBeGreaterThan(swatRedKnockback('waluigi'));
+  });
+
+  it('hits radial targets within reach + pad regardless of facing, and misses outside', () => {
     expect(targetInSwatRange('mario', 0, 0, SWAT.mario.reach + SWAT_REACH_PAD, 0)).toBe(true);
     expect(targetInSwatRange('mario', 0, 0, SWAT.mario.reach + SWAT_REACH_PAD + 0.5, 0)).toBe(false);
     expect(targetInSwatRange('mario', 0, 0, -40, 0)).toBe(true);
     expect(targetInSwatRange('peach', 0, 0, 0, 90)).toBe(true);
     expect(targetInSwatRange('luigi', 0, 0, 70, 0)).toBe(true);
     expect(targetInSwatRange('luigi', 0, 0, 80, 0)).toBe(false);
+    // Bowser Fire Burst (86 + 8 = 94 px) and Waluigi Racket Whirl (96 + 8 = 104 px).
+    expect(targetInSwatRange('bowser', 0, 0, 94, 0)).toBe(true);
+    expect(targetInSwatRange('bowser', 0, 0, 0, -94)).toBe(true);
+    expect(targetInSwatRange('bowser', 0, 0, 94.5, 0)).toBe(false);
+    expect(targetInSwatRange('waluigi', 0, 0, 104, 0)).toBe(true);
+    expect(targetInSwatRange('waluigi', 0, 0, -80, -80)).toBe(false);
+    expect(targetInSwatRange('waluigi', 0, 0, 104.5, 0)).toBe(false);
     const targets = [
       { id: 1, x: 30, y: 0 },
       { id: 2, x: 95, y: 0 },
@@ -674,6 +749,8 @@ describe('swat weapons & balance', () => {
     ];
     expect(targetsInSwatRange('daisy', 0, 0, targets).map((t) => t.id)).toEqual([1, 3]);
     expect(targetsInSwatRange('peach', 0, 0, targets).map((t) => t.id)).toEqual([1, 2, 3]);
+    expect(targetsInSwatRange('bowser', 0, 0, targets).map((t) => t.id)).toEqual([1, 3]);
+    expect(targetsInSwatRange('waluigi', 0, 0, targets).map((t) => t.id)).toEqual([1, 2, 3]);
   });
 
   it('pays +20 only for swat kills; burrow/timeout kills pay nothing', () => {
@@ -694,38 +771,56 @@ describe('swat weapons & balance', () => {
   });
 
   it('awards +20 to the attacker who lands the final blow and leaves the other hero unchanged', () => {
-    const start: Scores = { mario: 40, luigi: 20, peach: 0, daisy: 0 };
+    const start: Scores = { mario: 40, luigi: 20, peach: 0, daisy: 0, bowser: 0, waluigi: 0 };
     const after = applyShiitakeKill(start, 'luigi');
-    expect(after).toEqual({ mario: 40, luigi: 40, peach: 0, daisy: 0 });
-    expect(start).toEqual({ mario: 40, luigi: 20, peach: 0, daisy: 0 });
-    expect(applyShiitakeKill(after, 'peach', 20)).toEqual({ mario: 40, luigi: 40, peach: 20, daisy: 0 });
+    expect(after).toEqual({ mario: 40, luigi: 40, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(start).toEqual({ mario: 40, luigi: 20, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(applyShiitakeKill(after, 'peach', 20)).toEqual({ mario: 40, luigi: 40, peach: 20, daisy: 0, bowser: 0, waluigi: 0 });
+    // New heroes get the same +20 credit and never touch the others.
+    expect(applyShiitakeKill(after, 'bowser')).toEqual({ mario: 40, luigi: 40, peach: 0, daisy: 0, bowser: 20, waluigi: 0 });
+    expect(applyShiitakeKill(after, 'waluigi')).toEqual({ mario: 40, luigi: 40, peach: 0, daisy: 0, bowser: 0, waluigi: 20 });
   });
 
   it('red found + survived: only the finder gets +300', () => {
-    const start: Scores = { mario: 60, luigi: 80, peach: 0, daisy: 0 };
-    expect(applyRedFound(start, 'luigi')).toEqual({ mario: 60, luigi: 380, peach: 0, daisy: 0 });
-    expect(applyRedFound(start, 'mario')).toEqual({ mario: 360, luigi: 80, peach: 0, daisy: 0 });
-    expect(start).toEqual({ mario: 60, luigi: 80, peach: 0, daisy: 0 });
+    const start: Scores = { mario: 60, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 };
+    expect(applyRedFound(start, 'luigi')).toEqual({ mario: 60, luigi: 380, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(applyRedFound(start, 'mario')).toEqual({ mario: 360, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(applyRedFound(start, 'bowser')).toEqual({ mario: 60, luigi: 80, peach: 0, daisy: 0, bowser: 300, waluigi: 0 });
+    expect(applyRedFound(start, 'waluigi')).toEqual({ mario: 60, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 300 });
+    expect(start).toEqual({ mario: 60, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
   });
 
   it('red squished: the killer score is wiped to 0, the other hero and no bonus are untouched', () => {
-    const start: Scores = { mario: 140, luigi: 80, peach: 0, daisy: 0 };
+    const start: Scores = { mario: 140, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 };
     const after = applyRedWipe(start, 'mario');
-    expect(after).toEqual({ mario: 0, luigi: 80, peach: 0, daisy: 0 });
-    expect(applyRedWipe(start, 'luigi')).toEqual({ mario: 140, luigi: 0, peach: 0, daisy: 0 });
+    expect(after).toEqual({ mario: 0, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(applyRedWipe(start, 'luigi')).toEqual({ mario: 140, luigi: 0, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    // New heroes wipe only their own cumulative score, including points from earlier kills.
+    expect(applyRedWipe({ ...start, bowser: 60, waluigi: 40 }, 'bowser')).toEqual({ mario: 140, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 40 });
+    expect(applyRedWipe({ ...start, bowser: 60, waluigi: 40 }, 'waluigi')).toEqual({ mario: 140, luigi: 80, peach: 0, daisy: 0, bowser: 60, waluigi: 0 });
     // Even the finder wiping it gets no bonus and keeps nothing.
     expect(applyRedWipe({ ...start, mario: 300 }, 'mario').mario).toBe(0);
     // Wiping a 0 score stays 0 (no negatives).
-    expect(applyRedWipe({ mario: 0, luigi: 30, peach: 0, daisy: 0 }, 'mario')).toEqual({ mario: 0, luigi: 30, peach: 0, daisy: 0 });
-    expect(start).toEqual({ mario: 140, luigi: 80, peach: 0, daisy: 0 });
+    expect(applyRedWipe({ mario: 0, luigi: 30, peach: 0, daisy: 0, bowser: 0, waluigi: 0 }, 'mario')).toEqual({ mario: 0, luigi: 30, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
+    expect(start).toEqual({ mario: 140, luigi: 80, peach: 0, daisy: 0, bowser: 0, waluigi: 0 });
   });
 
   it('formats the ending reasons with the hero name', () => {
     expect(redFoundReason('Peach')).toBe('Red mushroom found by Peach!');
     expect(redSquishedReason('Daisy')).toBe('Red mushroom squished by Daisy!');
-    const heroNames: Record<PlayerId, string> = { mario: 'Mario', luigi: 'Luigi', peach: 'Peach', daisy: 'Daisy' };
-    for (const id of ['mario', 'luigi', 'peach', 'daisy'] as const) {
+    expect(redFoundReason('Bowser')).toBe('Red mushroom found by Bowser!');
+    expect(redSquishedReason('Waluigi')).toBe('Red mushroom squished by Waluigi!');
+    const heroNames: Record<PlayerId, string> = { mario: 'Mario', luigi: 'Luigi', peach: 'Peach', daisy: 'Daisy', bowser: 'Bowser', waluigi: 'Waluigi' };
+    for (const id of PLAYER_IDS) {
       expect(redFoundReason(heroNames[id])).toContain(heroNames[id]);
     }
+  });
+
+  it('builds six-key hero maps and supports Bowser/Waluigi rosters in side helpers', () => {
+    expect(Object.keys(heroMap(0)).sort()).toEqual([...PLAYER_IDS].sort());
+    expect(heroMap(7)).toMatchObject({ bowser: 7, waluigi: 7, mario: 7 });
+    // resolvePickOutcome carries a Bowser/Waluigi finder through unchanged.
+    expect(resolvePickOutcome([11], 11, 'bowser')).toEqual({ kind: 'red', redHouseId: 11, finder: 'bowser', wrongHouses: [] });
+    expect(resolvePickOutcome([11, 7], 11, 'waluigi')).toEqual({ kind: 'red', redHouseId: 11, finder: 'waluigi', wrongHouses: [7] });
   });
 });

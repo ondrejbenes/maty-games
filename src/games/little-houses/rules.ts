@@ -596,7 +596,9 @@ export interface SwatSpec {
   reach: number;
   /** Swing animation length, ms. */
   swingMs: number;
-  kind: 'melee' | 'pulse';
+  kind: 'melee' | 'pulse' | 'burst' | 'whirl';
+  /** Knockback speed dealt to shiitake (px/s); omitted = SHIITAKE_KNOCKBACK_SPEED. */
+  knockback?: number;
 }
 
 /** Radial swat tuning per hero (top-down distance from hero to mushroom + SWAT_REACH_PAD). */
@@ -605,10 +607,23 @@ export const SWAT: Record<PlayerId, SwatSpec> = {
   luigi: { name: 'Power Glove', cooldownMs: 600, damage: 2, reach: 64, swingMs: 290, kind: 'melee' },
   peach: { name: 'Heart Wand', cooldownMs: 420, damage: 1, reach: 88, swingMs: 300, kind: 'pulse' },
   daisy: { name: 'Flower Hammer', cooldownMs: 650, damage: 2, reach: 80, swingMs: 340, kind: 'melee' },
+  bowser: { name: 'Fire Burst', cooldownMs: 680, damage: 2, reach: 86, swingMs: 380, kind: 'burst', knockback: 380 },
+  waluigi: { name: 'Racket Whirl', cooldownMs: 340, damage: 1, reach: 96, swingMs: 220, kind: 'whirl', knockback: 270 },
 };
 
 /** Body allowance added to the swat reach so hits register on a mushroom's edge, not only its exact centre. */
 export const SWAT_REACH_PAD = 8;
+
+/** Knockback speed (px/s) a hero's swat applies to shiitake; base heroes share SHIITAKE_KNOCKBACK_SPEED. */
+export function swatKnockback(hero: PlayerId): number {
+  const spec = SWAT[hero];
+  return spec?.knockback ?? SHIITAKE_KNOCKBACK_SPEED;
+}
+
+/** Red mushroom knockback for a hero's swat: base RED_KNOCKBACK_SPEED scaled by the hero's knockback ratio. */
+export function swatRedKnockback(hero: PlayerId): number {
+  return Math.round((swatKnockback(hero) / SHIITAKE_KNOCKBACK_SPEED) * RED_KNOCKBACK_SPEED);
+}
 
 export function targetInSwatRange(hero: PlayerId, heroX: number, heroY: number, targetX: number, targetY: number): boolean {
   const spec = SWAT[hero];
@@ -943,7 +958,7 @@ export function heroTag(side: ControlSide): 'P1' | 'P2' {
 
 // ---------------------------------------------------------------- HUD helpers
 
-/** HUD snapshot with all four hero keys: active heroes carry live values, inactive heroes stay zeroed. */
+/** HUD snapshot with all six hero keys: active heroes carry live values, inactive heroes stay zeroed. */
 export function buildHud(
   phase: Phase,
   timeLeftMs: number,

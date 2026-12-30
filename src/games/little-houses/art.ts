@@ -15,14 +15,21 @@ export const TEX = {
   cue: 'lh-cue',
   peach: 'lh-hero-peach',
   daisy: 'lh-hero-daisy',
+  bowser: 'lh-hero-bowser',
+  waluigi: 'lh-hero-waluigi',
   sword: 'lh-sword',
   glove: 'lh-glove',
   wand: 'lh-wand',
   hammer: 'lh-hammer',
+  flame: 'lh-flame',
+  racket: 'lh-racket',
   slash: 'lh-slash',
   shock: 'lh-shock',
   heartPulse: 'lh-heart-pulse',
   flowerShock: 'lh-flower-shock',
+  fireBurst: 'lh-fire-burst',
+  fireJet: 'lh-fire-jet',
+  racketWhirl: 'lh-racket-whirl',
   shiitake: 'lh-shiitake',
   red: 'lh-red',
   redRing: 'lh-red-ring',
@@ -837,6 +844,192 @@ function drawHammer(g: Ctx): void {
   px(g, 32, 60, 6, 3, '#3fae4a');
 }
 
+/** Bowser's held Fire Flower (40x48): green stem, orange petals, yellow-white flame core. */
+function drawFlame(g: Ctx): void {
+  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * 4, y * 4, w * 4, h * 4, c);
+  const K = '#2a1608';
+  const G1 = '#2f9a3a';
+  const G2 = '#66d45a';
+  const O1 = '#ff7a1e';
+  const O2 = '#ffb52e';
+  const Yl = '#ffe066';
+  const Wh = '#fff7c8';
+  const Rd = '#d9341e';
+  R(4, 7, 2, 5, K);
+  R(4, 7, 2, 5, G1);
+  R(4, 7, 1, 4, G2);
+  R(2, 8, 2, 2, K);
+  R(2, 8, 2, 1, G2);
+  R(6, 9, 2, 2, K);
+  R(6, 9, 2, 1, G1);
+  R(1, 2, 8, 6, K);
+  R(2, 1, 6, 1, O2);
+  R(1, 2, 8, 5, O1);
+  R(1, 2, 3, 2, O2);
+  R(6, 2, 3, 2, O2);
+  R(2, 2, 2, 1, Rd);
+  R(6, 2, 2, 1, O1);
+  R(3, 3, 4, 4, K);
+  R(4, 3, 3, 4, Yl);
+  R(4, 3, 2, 1, Wh);
+  R(5, 4, 1, 2, Wh);
+  R(4, 6, 2, 1, O2);
+  R(4, 9, 2, 2, K);
+  R(4, 9, 2, 1, O2);
+}
+
+/** Waluigi's held racket (64x64): purple frame, yellow strings, handle bottom-left, head top-right. */
+function drawRacket(g: Ctx): void {
+  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * 4, y * 4, w * 4, h * 4, c);
+  const K = '#1b140d';
+  const P = '#6b3fb5';
+  const Pl = '#9a6fe0';
+  const Pd = '#4a2a86';
+  const Yl = '#ffd23f';
+  const Yw = '#fff3a8';
+  R(1, 12, 2, 4, K);
+  R(1, 12, 2, 3, P);
+  R(1, 12, 1, 3, Pl);
+  R(2, 10, 3, 3, K);
+  R(2, 10, 3, 2, P);
+  R(2, 10, 2, 1, Pl);
+  R(4, 8, 3, 3, K);
+  R(4, 8, 3, 2, P);
+  R(4, 8, 2, 1, Pl);
+  R(6, 7, 3, 2, K);
+  R(6, 7, 2, 2, P);
+  R(0, 14, 3, 2, K);
+  R(1, 14, 2, 1, Yl);
+  R(7, 0, 6, 1, K);
+  R(5, 1, 10, 1, K);
+  R(4, 2, 12, 1, K);
+  R(3, 3, 14, 4, K);
+  R(4, 7, 12, 1, K);
+  R(5, 8, 10, 1, K);
+  R(7, 9, 6, 1, K);
+  R(7, 1, 6, 1, P);
+  R(5, 2, 10, 1, P);
+  R(4, 3, 12, 4, P);
+  R(5, 7, 10, 1, P);
+  R(7, 8, 6, 1, P);
+  R(6, 2, 6, 1, Pl);
+  R(4, 3, 2, 4, Pl);
+  R(12, 3, 2, 4, Pd);
+  R(6, 8, 6, 1, Pd);
+  R(6, 3, 8, 4, K);
+  R(7, 4, 6, 3, '#2a1c3a');
+  for (const sx of [8, 10, 12]) R(sx, 4, 1, 3, Yl);
+  R(7, 5, 6, 1, Yl);
+  R(9, 4, 1, 1, Yw);
+}
+
+/** Bowser's Fire Burst: radial flame pulse ring (200x200, outer radius ~98 px). */
+function drawFireBurst(g: Ctx): void {
+  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * 4, y * 4, w * 4, h * 4, c);
+  const cx = 25;
+  const cy = 25;
+  const Rd = '#d9341e';
+  const Fr = '#ff5a26';
+  const O = '#ff8a2a';
+  const Yl = '#ffd23f';
+  const Wh = '#fff7c8';
+  for (let i = 0; i < 28; i += 1) {
+    const a = (i / 28) * Math.PI * 2;
+    const blocks: [number, number, string][] = [
+      [22.5, 2, Fr],
+      [20.5, 2, O],
+      [18.5, 1, Yl],
+    ];
+    for (const [rad, sz, c] of blocks) {
+      if (i % 2 === 1 && rad < 22) continue;
+      R(Math.round(cx + Math.cos(a) * rad - sz / 2), Math.round(cy + Math.sin(a) * rad - sz / 2), sz, sz, c);
+    }
+  }
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + 0.2;
+    const tongue: [number, number, string][] = [
+      [23.5, 3, Rd],
+      [23.5, 2, Fr],
+      [24.5, 2, O],
+    ];
+    for (const [rad, sz, c] of tongue) {
+      R(Math.round(cx + Math.cos(a) * rad - sz / 2), Math.round(cy + Math.sin(a) * rad - sz / 2), sz, sz, c);
+    }
+    R(Math.round(cx + Math.cos(a) * 24 - 1), Math.round(cy + Math.sin(a) * 24 - 1), 2, 2, Yl);
+  }
+  for (let i = 0; i < 16; i += 1) {
+    const a = (i / 16) * Math.PI * 2;
+    R(Math.round(cx + Math.cos(a) * 13 - 1), Math.round(cy + Math.sin(a) * 13 - 1), 2, 2, i % 2 === 0 ? Yl : O);
+  }
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i / 10) * Math.PI * 2 + 0.35;
+    R(Math.round(cx + Math.cos(a) * 11 - 1), Math.round(cy + Math.sin(a) * 11 - 1), 1, 1, Wh);
+  }
+}
+
+/** Bowser's forward flame jet (112x56, shoots right): red/orange/yellow blocky cone with white-hot core. */
+function drawFireJet(g: Ctx): void {
+  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * 4, y * 4, w * 4, h * 4, c);
+  const Rd = '#d9341e';
+  const Fr = '#ff5a26';
+  const O = '#ff8a2a';
+  const Yl = '#ffd23f';
+  const Wh = '#fff7c8';
+  const rects: [number, number, number, number, string][] = [
+    [0, 6, 4, 2, Fr], [2, 5, 4, 4, Fr], [4, 4, 5, 6, Fr], [7, 3, 5, 8, Fr], [10, 2, 5, 10, Rd], [13, 1, 5, 12, Fr], [16, 2, 5, 10, Rd], [19, 3, 4, 8, Fr], [22, 5, 4, 4, O], [25, 6, 3, 2, O],
+    [1, 6, 4, 2, O], [3, 5, 5, 4, O], [6, 4, 5, 6, O], [9, 3, 5, 8, O], [12, 2, 6, 10, Fr], [15, 3, 5, 8, O], [18, 4, 5, 6, O], [21, 5, 4, 4, Yl], [24, 6, 3, 2, Yl],
+    [3, 6, 4, 2, Yl], [6, 5, 5, 4, Yl], [9, 4, 5, 6, Yl], [12, 4, 6, 6, O], [15, 4, 5, 6, Yl], [18, 5, 4, 4, Yl], [21, 6, 3, 2, Wh],
+    [6, 6, 4, 2, Wh], [9, 6, 5, 2, Yl], [13, 6, 4, 2, Wh],
+  ];
+  for (const [x, y, w, h, c] of rects) R(x, y, w, h, c);
+}
+
+/** Waluigi's Racket Whirl: two opposite purple/yellow racket arcs + flying yellow balls (200x200). */
+function drawRacketWhirl(g: Ctx): void {
+  const R = (x: number, y: number, w: number, h: number, c: string) => px(g, x * 4, y * 4, w * 4, h * 4, c);
+  const cx = 25;
+  const cy = 25;
+  const K = '#1b140d';
+  const P = '#6b3fb5';
+  const Pl = '#9a6fe0';
+  const Yl = '#ffd23f';
+  const Yw = '#fff3a8';
+  const Wh = '#ffffff';
+  for (const baseA of [0.3, Math.PI + 0.3]) {
+    for (let i = 0; i < 16; i += 1) {
+      const a = baseA + i * 0.09;
+      const rad = 20.5 + i * 0.12;
+      const x = Math.round(cx + Math.cos(a) * rad - 1.5);
+      const y = Math.round(cy + Math.sin(a) * rad - 1.5);
+      R(x, y, 3, 3, K);
+      R(x + 0.5, y + 0.5, 2, 2, i % 3 ? P : Pl);
+    }
+    for (const i of [4, 8, 12]) {
+      const a = baseA + i * 0.09;
+      const rad = 20.5 + i * 0.12;
+      R(Math.round(cx + Math.cos(a) * rad - 1), Math.round(cy + Math.sin(a) * rad - 1), 2, 2, Yl);
+    }
+  }
+  for (const baseA of [0.7, Math.PI + 0.7]) {
+    for (let i = 0; i < 10; i += 1) {
+      const a = baseA + i * 0.09;
+      const rad = 15.5 + i * 0.1;
+      R(Math.round(cx + Math.cos(a) * rad - 1), Math.round(cy + Math.sin(a) * rad - 1), 2, 2, i % 2 ? Yw : Yl);
+    }
+  }
+  for (const a of [0.3 + 15 * 0.09, Math.PI + 0.3 + 15 * 0.09]) {
+    const x = Math.round(cx + Math.cos(a) * 23.5 - 2);
+    const y = Math.round(cy + Math.sin(a) * 23.5 - 2);
+    R(x, y, 4, 4, K);
+    R(x + 0.5, y + 0.5, 3, 3, Yl);
+    R(x + 1, y + 1, 1, 1, Wh);
+  }
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + 0.5;
+    R(Math.round(cx + Math.cos(a) * 10), Math.round(cy + Math.sin(a) * 10), 1, 1, i % 2 ? Yl : Pl);
+  }
+}
+
 /** Peach's radial heart pulse: ring of little pink hearts + white sparkle ring (170x170, radius ~78). */
 function drawHeartPulse(g: Ctx): void {
   const cx = 85;
@@ -871,6 +1064,343 @@ function drawFlowerShock(g: Ctx): void {
       px(g, cx + Math.cos(a + 0.4) * 80 - 5, cy + Math.sin(a + 0.4) * 80 - 5, 10, 10, 'rgba(92, 201, 75, 0.92)');
     }
   }
+}
+
+type BlockRect = readonly [x: number, y: number, w: number, h: number, color: string];
+
+/** Draws 4 px voxel blocks (Minecraft-style, same cell size as the Peach/Daisy hero grids). */
+function drawBlocks(g: Ctx, rects: readonly BlockRect[]): void {
+  for (const [x, y, w, h, color] of rects) px(g, x * 4, y * 4, w * 4, h * 4, color);
+}
+
+/**
+ * Bowser (96x128, 24x32 grid, right-facing/canonical like the other heroes): hulking blocky frame,
+ * orange body, dark-green shell with cream rim/spikes, red mane/brows, cream horns, big snout, tan
+ * belly plates, black spiked cuffs, clawed feet.
+ */
+function drawBowserHero(g: Ctx): void {
+  const K = '#1b140d';
+  const O = '#e8812c';
+  const Ol = '#f6a53e';
+  const Od = '#b85f1c';
+  const Y = '#ffc552';
+  const R = '#c0392b';
+  const Rd = '#8e2a20';
+  const Rh = '#e35a3a';
+  const G = '#2f7a3a';
+  const Gd = '#1f5228';
+  const Gl = '#5fb04a';
+  const C = '#fff0c8';
+  const Cd = '#d4b483';
+  const T = '#f2cf8f';
+  const Td = '#c99a5c';
+  const B = '#2a221c';
+  const Bl = '#4a3f34';
+  const W = '#ffffff';
+  const E = '#e5392a';
+  const M = '#3a1a10';
+  drawBlocks(g, [
+    // shell behind body (green with cream rim + spikes)
+    [2, 9, 20, 18, K],
+    [3, 10, 18, 16, G],
+    [3, 10, 18, 2, C],
+    [3, 24, 18, 2, C],
+    [3, 10, 2, 16, Cd],
+    [19, 10, 2, 16, C],
+    [4, 11, 16, 14, G],
+    [4, 11, 16, 2, Gd],
+    [5, 13, 3, 4, Gl],
+    [16, 13, 2, 4, Gl],
+    [2, 7, 2, 2, K],
+    [2, 8, 2, 2, C],
+    [2, 8, 1, 1, W],
+    [20, 7, 2, 2, K],
+    [20, 8, 2, 2, C],
+    [20, 8, 1, 1, W],
+    [0, 12, 3, 3, K],
+    [1, 13, 2, 2, C],
+    [1, 13, 1, 1, W],
+    [21, 12, 3, 3, K],
+    [21, 13, 2, 2, C],
+    [22, 13, 1, 1, W],
+    [0, 18, 3, 3, K],
+    [1, 19, 2, 2, C],
+    [1, 19, 1, 1, W],
+    [21, 18, 3, 3, K],
+    [21, 19, 2, 2, C],
+    [22, 19, 1, 1, W],
+    [5, 6, 2, 2, K],
+    [5, 6, 2, 1, C],
+    [17, 6, 2, 2, K],
+    [17, 6, 2, 1, C],
+    // legs & clawed feet
+    [4, 24, 7, 8, K],
+    [5, 25, 5, 6, O],
+    [5, 25, 5, 1, Ol],
+    [9, 27, 1, 4, Od],
+    [13, 24, 7, 8, K],
+    [14, 25, 5, 6, O],
+    [14, 25, 5, 1, Ol],
+    [14, 27, 1, 4, Od],
+    [3, 30, 18, 2, K],
+    [4, 29, 16, 2, C],
+    [4, 29, 1, 2, Cd],
+    [8, 29, 1, 2, Cd],
+    [12, 29, 1, 2, Cd],
+    [16, 29, 1, 2, Cd],
+    [5, 29, 2, 2, W],
+    [13, 29, 2, 2, W],
+    [5, 28, 14, 1, O],
+    // torso + tan belly plates
+    [6, 13, 12, 13, K],
+    [7, 14, 10, 11, O],
+    [7, 14, 10, 1, Ol],
+    [13, 20, 4, 5, Od],
+    [16, 16, 1, 8, Od],
+    [8, 16, 8, 9, T],
+    [8, 16, 8, 1, '#ffe2b0'],
+    [8, 18, 8, 1, Td],
+    [8, 20, 8, 1, Td],
+    [8, 22, 8, 1, Td],
+    [15, 16, 1, 9, Td],
+    [7, 15, 1, 10, K],
+    [16, 15, 1, 10, K],
+    // arms + black spiked cuffs + clawed fists
+    [1, 15, 6, 9, K],
+    [2, 16, 4, 7, O],
+    [2, 16, 4, 1, Ol],
+    [5, 18, 1, 5, Od],
+    [1, 21, 6, 4, K],
+    [2, 22, 4, 2, B],
+    [2, 22, 4, 1, Bl],
+    [0, 22, 1, 1, C],
+    [6, 22, 1, 1, C],
+    [2, 25, 5, 4, K],
+    [3, 25, 3, 3, O],
+    [3, 27, 1, 1, C],
+    [5, 27, 1, 1, C],
+    [17, 15, 6, 9, K],
+    [18, 16, 4, 7, O],
+    [18, 16, 4, 1, Ol],
+    [18, 18, 1, 5, Od],
+    [17, 21, 6, 4, K],
+    [18, 22, 4, 2, B],
+    [18, 22, 4, 1, Bl],
+    [17, 22, 1, 1, C],
+    [22, 22, 1, 1, C],
+    [17, 25, 5, 4, K],
+    [18, 25, 3, 3, O],
+    [18, 27, 1, 1, C],
+    [20, 27, 1, 1, C],
+    // head: red mane tuft, cream horns, orange face, snout, teeth
+    [8, 0, 8, 2, K],
+    [9, 1, 6, 1, R],
+    [10, 0, 4, 1, R],
+    [12, 0, 2, 1, Rh],
+    [7, 2, 10, 1, Rd],
+    [8, 2, 8, 2, R],
+    [3, 1, 3, 3, K],
+    [4, 2, 2, 2, C],
+    [4, 2, 1, 1, W],
+    [2, 3, 2, 3, K],
+    [2, 4, 2, 2, C],
+    [2, 4, 1, 1, Cd],
+    [18, 1, 3, 3, K],
+    [18, 2, 2, 2, C],
+    [19, 2, 1, 1, W],
+    [20, 3, 2, 3, K],
+    [20, 4, 2, 2, C],
+    [21, 4, 1, 1, Cd],
+    [5, 3, 14, 3, K],
+    [4, 4, 16, 9, K],
+    [5, 4, 14, 2, O],
+    [6, 4, 12, 1, Ol],
+    [5, 6, 14, 7, O],
+    [4, 5, 2, 6, R],
+    [4, 5, 1, 4, Rh],
+    [18, 5, 2, 6, R],
+    [19, 5, 1, 4, Rd],
+    [6, 5, 4, 2, R],
+    [7, 4, 3, 1, R],
+    [6, 5, 3, 1, Rh],
+    [14, 5, 4, 2, R],
+    [14, 4, 3, 1, R],
+    [15, 5, 3, 1, Rd],
+    [7, 7, 2, 3, K],
+    [15, 7, 2, 3, K],
+    [7, 7, 2, 2, W],
+    [15, 7, 2, 2, W],
+    [8, 8, 1, 2, E],
+    [15, 8, 1, 2, E],
+    [8, 8, 1, 1, K],
+    [15, 8, 1, 1, K],
+    [7, 9, 1, 1, E],
+    [16, 9, 1, 1, E],
+    [7, 9, 10, 1, K],
+    [8, 10, 8, 4, Y],
+    [8, 10, 8, 1, '#ffe08a'],
+    [9, 10, 6, 1, Y],
+    [8, 13, 8, 1, Od],
+    [10, 11, 1, 1, M],
+    [13, 11, 1, 1, M],
+    [8, 12, 8, 1, M],
+    [9, 12, 1, 1, W],
+    [12, 12, 1, 1, W],
+    [15, 12, 1, 1, W],
+    [7, 11, 1, 3, Od],
+    [16, 11, 1, 3, Od],
+    [5, 13, 2, 1, Rd],
+    [17, 13, 2, 1, Rd],
+    [6, 14, 4, 1, K],
+    [14, 14, 4, 1, K],
+  ]);
+}
+
+/**
+ * Waluigi (80x128, 20x32 grid): tall lanky purple hero — purple cap with yellow inverted-L (Γ) emblem,
+ * dark shirt, purple overalls + yellow buttons, white gloves, long pale face, pink nose, pointy ears,
+ * jagged black mustache, long limbs, pointy purple/yellow shoes.
+ */
+function drawWaluigiHero(g: Ctx): void {
+  const K = '#1b140d';
+  const P = '#6b3fb5';
+  const Pl = '#8a5fd6';
+  const Pd = '#4a2a86';
+  const D = '#241a2e';
+  const Dl = '#3b2c4a';
+  const S = '#f0c8a8';
+  const Sd = '#c99a7a';
+  const W = '#ffffff';
+  const Wg = '#d9ddf0';
+  const Yl = '#ffd23f';
+  const Yd = '#c9941e';
+  const M = '#1b1010';
+  const N = '#ff8fa8';
+  const Nd = '#d95f7a';
+  drawBlocks(g, [
+    // cap crown + brim
+    [5, 0, 10, 2, K],
+    [6, 0, 8, 1, P],
+    [7, 0, 3, 1, Pl],
+    [4, 1, 12, 3, K],
+    [5, 1, 10, 3, P],
+    [5, 1, 10, 1, Pl],
+    [3, 4, 14, 2, K],
+    [4, 4, 12, 1, P],
+    [4, 4, 12, 1, Pd],
+    [13, 4, 4, 2, K],
+    [13, 4, 3, 1, Pl],
+    // inverted-L (Γ) cap emblem
+    [8, 2, 1, 2, Yl],
+    [8, 2, 3, 1, Yl],
+    [9, 2, 1, 1, Yd],
+    // pointy ears
+    [2, 7, 2, 2, K],
+    [3, 7, 2, 2, S],
+    [4, 6, 1, 2, Sd],
+    [16, 7, 2, 2, K],
+    [15, 7, 2, 2, S],
+    [15, 6, 1, 2, Sd],
+    [1, 7, 1, 1, S],
+    [18, 7, 1, 1, S],
+    // long pale face + angry eyes + pink nose
+    [5, 5, 10, 8, K],
+    [6, 5, 8, 8, S],
+    [6, 5, 8, 1, Sd],
+    [6, 6, 1, 6, Sd],
+    [13, 12, 1, 1, Sd],
+    [6, 6, 3, 1, M],
+    [11, 6, 3, 1, M],
+    [7, 7, 2, 1, M],
+    [11, 7, 2, 1, M],
+    [7, 8, 1, 2, W],
+    [12, 8, 1, 2, W],
+    [8, 8, 1, 2, M],
+    [11, 8, 1, 2, M],
+    [9, 8, 2, 4, N],
+    [9, 8, 1, 3, '#ffb8c8'],
+    [9, 11, 2, 1, Nd],
+    // jagged black mustache
+    [5, 11, 5, 1, M],
+    [10, 11, 5, 1, M],
+    [4, 12, 2, 1, M],
+    [6, 12, 2, 1, M],
+    [12, 12, 2, 1, M],
+    [14, 12, 2, 1, M],
+    [3, 13, 2, 1, M],
+    [15, 13, 2, 1, M],
+    [7, 13, 6, 1, Sd],
+    [6, 13, 1, 1, K],
+    [13, 13, 1, 1, K],
+    [7, 14, 6, 1, K],
+    // neck, dark shirt, overalls bib + straps + yellow buttons
+    [8, 14, 4, 2, Sd],
+    [4, 15, 12, 1, K],
+    [3, 15, 14, 5, K],
+    [4, 16, 12, 4, D],
+    [4, 16, 12, 1, Dl],
+    [6, 17, 8, 6, K],
+    [7, 17, 6, 5, P],
+    [7, 17, 6, 1, Pl],
+    [5, 15, 2, 3, K],
+    [5, 15, 1, 3, P],
+    [13, 15, 2, 3, K],
+    [14, 15, 1, 3, P],
+    [7, 17, 2, 2, K],
+    [7, 17, 1, 1, Yl],
+    [11, 17, 2, 2, K],
+    [12, 17, 1, 1, Yl],
+    // long lanky arms + white gloves
+    [1, 16, 4, 5, K],
+    [2, 16, 2, 4, D],
+    [2, 16, 2, 1, Dl],
+    [0, 20, 4, 5, K],
+    [1, 20, 2, 3, D],
+    [0, 23, 5, 5, K],
+    [0, 24, 4, 3, W],
+    [0, 24, 4, 1, '#f2f4ff'],
+    [1, 26, 3, 1, Wg],
+    [0, 26, 1, 1, Wg],
+    [15, 16, 4, 5, K],
+    [16, 16, 2, 4, D],
+    [16, 16, 2, 1, Dl],
+    [16, 20, 4, 5, K],
+    [17, 20, 2, 3, D],
+    [15, 23, 5, 5, K],
+    [16, 24, 4, 3, W],
+    [16, 24, 4, 1, '#f2f4ff'],
+    [16, 26, 3, 1, Wg],
+    [18, 26, 1, 1, Wg],
+    // long thin purple legs + cuffs
+    [4, 22, 12, 2, K],
+    [5, 22, 10, 1, P],
+    [5, 22, 10, 1, Pl],
+    [5, 23, 4, 6, K],
+    [6, 23, 2, 5, P],
+    [6, 23, 1, 5, Pl],
+    [11, 23, 4, 6, K],
+    [12, 23, 2, 5, P],
+    [13, 23, 1, 5, Pd],
+    [5, 27, 4, 2, K],
+    [6, 27, 2, 1, Pd],
+    [11, 27, 4, 2, K],
+    [12, 27, 2, 1, Pd],
+    // pointy purple/yellow shoes
+    [1, 28, 7, 3, K],
+    [2, 28, 5, 2, P],
+    [2, 28, 4, 1, Pl],
+    [0, 29, 3, 2, K],
+    [0, 29, 2, 1, Yl],
+    [1, 30, 1, 1, K],
+    [7, 29, 1, 2, K],
+    [12, 28, 7, 3, K],
+    [13, 28, 5, 2, P],
+    [13, 28, 4, 1, Pl],
+    [17, 29, 3, 2, K],
+    [18, 29, 2, 1, Yl],
+    [18, 30, 1, 1, K],
+    [12, 29, 1, 2, K],
+  ]);
 }
 
 function drawFacingCue(g: Ctx): void {
@@ -1172,14 +1702,21 @@ export function buildTextures(scene: Phaser.Scene, season: SeasonId): void {
   canvasTexture(scene, TEX.cue, 18, 15, drawFacingCue);
   canvasTexture(scene, TEX.peach, 80, 128, (g) => drawHeroArt(g, 'peach'));
   canvasTexture(scene, TEX.daisy, 80, 128, (g) => drawHeroArt(g, 'daisy'));
+  canvasTexture(scene, TEX.bowser, 96, 128, drawBowserHero);
+  canvasTexture(scene, TEX.waluigi, 80, 128, drawWaluigiHero);
   canvasTexture(scene, TEX.sword, 80, 20, drawSword);
   canvasTexture(scene, TEX.glove, 76, 72, drawGlove);
   canvasTexture(scene, TEX.wand, 36, 44, drawWand);
   canvasTexture(scene, TEX.hammer, 96, 80, drawHammer);
+  canvasTexture(scene, TEX.flame, 40, 48, drawFlame);
+  canvasTexture(scene, TEX.racket, 64, 64, drawRacket);
   canvasTexture(scene, TEX.slash, 140, 140, drawSlash);
   canvasTexture(scene, TEX.shock, 140, 140, drawShock);
   canvasTexture(scene, TEX.heartPulse, 170, 170, drawHeartPulse);
   canvasTexture(scene, TEX.flowerShock, 170, 170, drawFlowerShock);
+  canvasTexture(scene, TEX.fireBurst, 200, 200, drawFireBurst);
+  canvasTexture(scene, TEX.fireJet, 112, 56, drawFireJet);
+  canvasTexture(scene, TEX.racketWhirl, 200, 200, drawRacketWhirl);
   canvasTexture(scene, TEX.shiitake, 64, 60, drawShiitake);
   canvasTexture(scene, TEX.red, 96, 92, drawRedMushroom);
   canvasTexture(scene, TEX.redRing, 80, 48, drawRedRing);

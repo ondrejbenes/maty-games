@@ -453,7 +453,7 @@ export const littleHousesGame: MinigameDefinition = {
   title: 'Little Houses',
   tagline: 'Knock on doors, swat shiitake and find the red mushroom — but never squish it!',
   description:
-    'A cozy blocky town of 19 numbered houses hides one red mushroom — the rest are packed with pesky shiitake! You get 10 rounds and 20 seconds each to run down the lanes, step up to a door and knock (F or Num 0). Wrong house? Out pop 2 to 4 shiitake — swat them with your hero\'s weapon for 20 points each before they bonk your hearts away! Find the red mushroom and keep it safe until the timer runs out to win a huge 300-point bonus and end the game on the spot. But if anyone swats it, that hero loses ALL their points! Score more than your buddy to win the crown. Every match plays in spring, summer, autumn or winter.',
+    'A cozy blocky town of 19 numbered houses hides one red mushroom — the rest are packed with pesky shiitake! Pick any of six heroes and you get 10 rounds and 20 seconds each to run down the lanes, step up to a door and knock (F or Num 0). Wrong house? Out pop 2 to 4 shiitake — swat them with your hero\'s signature weapon (sword, power glove, heart wand, flower hammer, Bowser\'s Fire Burst or Waluigi\'s Racket Whirl) for 20 points each before they bonk your hearts away! Find the red mushroom and keep it safe until the timer runs out to win a huge 300-point bonus and end the game on the spot. But if anyone swats it, that hero loses ALL their points! Score more than your buddy to win the crown. Every match plays in spring, summer, autumn or winter.',
   usesRoundLength: false,
   sideKeys: {
     left: { move: 'W A S D', jump: '', attack: 'F' },
@@ -464,6 +464,8 @@ export const littleHousesGame: MinigameDefinition = {
     luigi: { move: 'Move', jump: '', attack: 'Knock / Swat' },
     peach: { move: 'Move', jump: '', attack: 'Knock / Swat' },
     daisy: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+    bowser: { move: 'Move', jump: '', attack: 'Knock / Swat' },
+    waluigi: { move: 'Move', jump: '', attack: 'Knock / Swat' },
   },
   create: createLittleHousesGame,
 };

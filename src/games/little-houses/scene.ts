@@ -89,6 +89,8 @@ import {
   sideInput,
   spawnShiitakePositions,
   stepToward,
+  swatKnockback,
+  swatRedKnockback,
   targetInSwatRange,
   type Facing,
   type HouseSpec,
@@ -124,13 +126,29 @@ const CHIP_DEPTH = 2100;
 const BANNER_DEPTH = 2200;
 const INTRO_DEPTH = 2300;
 
-const HERO_TEXT: Record<PlayerId, string> = { mario: '#ff9e96', luigi: '#9be59a', peach: '#ffb8dd', daisy: '#ffd27a' };
-const HERO_FLOAT: Record<PlayerId, string> = { mario: '#ff8a7a', luigi: '#8ff09a', peach: '#ffc2e2', daisy: '#ffe08a' };
+const HERO_TEXT: Record<PlayerId, string> = {
+  mario: '#ff9e96',
+  luigi: '#9be59a',
+  peach: '#ffb8dd',
+  daisy: '#ffd27a',
+  bowser: '#ffc07a',
+  waluigi: '#d0b0ff',
+};
+const HERO_FLOAT: Record<PlayerId, string> = {
+  mario: '#ff8a7a',
+  luigi: '#8ff09a',
+  peach: '#ffc2e2',
+  daisy: '#ffe08a',
+  bowser: '#ffb04a',
+  waluigi: '#c9a0ff',
+};
 const HERO_FX: Record<PlayerId, number[]> = {
   mario: [0x2bb5d6, 0x5b3aa8, 0xff8a7a],
   luigi: [0xf28a2a, 0x2f6df0, 0x8ff09a],
   peach: [0xff86c2, 0xffffff, 0xffd76a],
   daisy: [0xffb52e, 0xffffff, 0x4fc98a],
+  bowser: [0xff7a2a, 0xffd23f, 0x3f9a3a],
+  waluigi: [0x9d6bff, 0xffd23f, 0x5a2a8a],
 };
 const SEASON_ACCENT: Record<SeasonId, number> = { spring: 0xff8fbd, summer: 0xffd23f, autumn: 0xf08a2e, winter: 0x9fd4ff };
 
@@ -143,6 +161,8 @@ const HELD: Record<PlayerId, { tex: string; restX: number; restY: number; restAn
   luigi: { tex: TEX.glove, restX: 28, restY: -38, restAngle: 8, scale: 0.58, swingX: 44, swingY: -42, swingAngle: -6 },
   peach: { tex: TEX.wand, restX: 25, restY: -52, restAngle: 12, scale: 0.84, swingX: 30, swingY: -60, swingAngle: -22 },
   daisy: { tex: TEX.hammer, restX: 33, restY: -42, restAngle: 24, scale: 0.6, swingX: 44, swingY: -46, swingAngle: 96 },
+  bowser: { tex: TEX.flame, restX: 34, restY: -36, restAngle: 6, scale: 0.72, swingX: 44, swingY: -40, swingAngle: -28 },
+  waluigi: { tex: TEX.racket, restX: 30, restY: -46, restAngle: -18, scale: 0.72, swingX: 42, swingY: -50, swingAngle: 54 },
 };
 
 const GAME_CODES = new Set<string>(GAMEPLAY_KEY_CODES);
@@ -622,10 +642,20 @@ export class LittleHousesScene extends Phaser.Scene {
   }
 
   private heroTexture(id: PlayerId): string {
-    if (id === 'mario') return 'mario';
-    if (id === 'luigi') return 'luigi';
-    if (id === 'peach') return TEX.peach;
-    return TEX.daisy;
+    switch (id) {
+      case 'mario':
+        return 'mario';
+      case 'luigi':
+        return 'luigi';
+      case 'peach':
+        return TEX.peach;
+      case 'daisy':
+        return TEX.daisy;
+      case 'bowser':
+        return TEX.bowser;
+      case 'waluigi':
+        return TEX.waluigi;
+    }
   }
 
   private makePlayer(side: ControlSide): PlayerRuntime {
@@ -1469,17 +1499,34 @@ export class LittleHousesScene extends Phaser.Scene {
     if (p.id === 'mario') this.sfx.slash();
     else if (p.id === 'luigi') this.sfx.whoosh();
     else if (p.id === 'peach') this.sfx.wand();
-    else this.sfx.hammer();
+    else if (p.id === 'daisy') this.sfx.hammer();
+    else if (p.id === 'bowser') this.sfx.fireBurst();
+    else this.sfx.racket();
 
-    // Weapon FX (the held weapon itself animates in place; these are the arc / pulse / shockwave).
+    // Weapon FX (the held weapon itself animates in place; these are the arc / pulse / shockwave / flames).
     if (p.id === 'mario') {
       this.fxSprite(TEX.slash, p.x + p.facing * 26, p.y - 36, 0.62, 0.78, 220, { flipX: p.facing < 0, angleFrom: p.facing * -14, angleTo: p.facing * 14 });
     } else if (p.id === 'luigi') {
       this.fxSprite(TEX.shock, p.x + p.facing * 24, p.y - 34, 0.45, 1.0, 280, {});
     } else if (p.id === 'peach') {
       this.fxSprite(TEX.heartPulse, p.x, p.y - 8, 0.45, 1.06, 380, { depth: DEPTH_BASE + p.y - 2, fadePower: 1.1 });
-    } else {
+    } else if (p.id === 'daisy') {
       this.fxSprite(TEX.flowerShock, p.x, p.y - 6, 0.45, 1.02, 360, { depth: DEPTH_BASE + p.y - 2, fadePower: 1.1 });
+    } else if (p.id === 'bowser') {
+      // Fire Burst: radial flame pulse around Bowser + forward flame jet from his mouth.
+      this.fxSprite(TEX.fireBurst, p.x, p.y - 8, 0.42, 0.98, 420, { depth: DEPTH_BASE + p.y - 2, fadePower: 1.1 });
+      this.fxSprite(TEX.fireJet, p.x + p.facing * 36, p.y - 40, 0.55, 1.05, 300, { flipX: p.facing < 0, additive: true });
+      this.fxBurst(p.x + p.facing * 34, p.y - 40, [0xffd23f, 0xff8a2a, 0xff3a2a], 7, 130, 360, 6);
+    } else {
+      // Racket Whirl: spinning purple/yellow racket arcs sweeping the full 96 px reach.
+      const spinFrom = p.facing > 0 ? 0 : 180;
+      this.fxSprite(TEX.racketWhirl, p.x, p.y - 8, 0.55, 0.98, 280, {
+        depth: DEPTH_BASE + p.y - 2,
+        angleFrom: spinFrom,
+        angleTo: spinFrom + p.facing * 300,
+        fadePower: 1.0,
+      });
+      this.fxBurst(p.x + p.facing * 30, p.y - 34, [0xffd23f, 0x9d6bff, 0xffffff], 5, 110, 280, 5);
     }
 
     if (!canHit) return;
@@ -1489,13 +1536,13 @@ export class LittleHousesScene extends Phaser.Scene {
         if (s.state !== 'active' || p.hitIds.has(s.id)) continue;
         if (!targetInSwatRange(p.id, p.x, p.y, s.x, s.y)) continue;
         p.hitIds.add(s.id);
-        this.damageShiitakeInternal(s, spec.damage, p.id, p.x, p.y);
+        this.damageShiitakeInternal(s, spec.damage, p.id, p.x, p.y, swatKnockback(p.id));
       }
     }
     if (this.phase === 'red' && this.red && this.red.alive && !p.redHit) {
       if (targetInSwatRange(p.id, p.x, p.y, this.red.x, this.red.y)) {
         p.redHit = true;
-        this.damageRedInternal(spec.damage, p.id, p.x, p.y);
+        this.damageRedInternal(spec.damage, p.id, p.x, p.y, swatRedKnockback(p.id));
       }
     }
   }
@@ -1637,10 +1684,18 @@ export class LittleHousesScene extends Phaser.Scene {
     }
   }
 
-  private damageShiitakeInternal(s: ShiitakeRuntime, amount: number, byHero: PlayerId, fromX: number, fromY: number): boolean {
+  private damageShiitakeInternal(
+    s: ShiitakeRuntime,
+    amount: number,
+    byHero: PlayerId,
+    fromX: number,
+    fromY: number,
+    knockback: number = SHIITAKE_KNOCKBACK_SPEED,
+  ): boolean {
     if (s.state !== 'active') return false;
     const dmg = Math.floor(Number.isFinite(amount) ? amount : 0);
     if (dmg <= 0) return false;
+    const speed = Number.isFinite(knockback) ? knockback : SHIITAKE_KNOCKBACK_SPEED;
     s.hp = Math.max(0, s.hp - dmg);
     s.hitFlashMs = 130;
     s.staggerMs = SHIITAKE_STAGGER_MS;
@@ -1648,8 +1703,8 @@ export class LittleHousesScene extends Phaser.Scene {
     const dir = stepToward(fromX, fromY, s.x, s.y, 0);
     const nx = dir.dist > 0.5 ? dir.x : s.x >= fromX ? 1 : -1;
     const ny = dir.dist > 0.5 ? dir.y : 0;
-    s.kx = nx * SHIITAKE_KNOCKBACK_SPEED;
-    s.ky = ny * SHIITAKE_KNOCKBACK_SPEED;
+    s.kx = nx * speed;
+    s.ky = ny * speed;
     this.fxSprite(TEX.hit, s.x, s.y - 28, 0.7, 1.25, 190, {});
     this.sfx.hit();
     if (s.hp <= 0) this.killShiitake(s, byHero, 'swat');
@@ -1842,18 +1897,25 @@ export class LittleHousesScene extends Phaser.Scene {
     this.red = null;
   }
 
-  private damageRedInternal(amount: number, byHero: PlayerId, fromX: number, fromY: number): boolean {
+  private damageRedInternal(
+    amount: number,
+    byHero: PlayerId,
+    fromX: number,
+    fromY: number,
+    knockback: number = RED_KNOCKBACK_SPEED,
+  ): boolean {
     const r = this.red;
     if (this.phase !== 'red' || !r || !r.alive) return false;
     const dmg = Math.floor(Number.isFinite(amount) ? amount : 0);
     if (dmg <= 0) return false;
+    const speed = Number.isFinite(knockback) ? knockback : RED_KNOCKBACK_SPEED;
     r.hp = Math.max(0, r.hp - dmg);
     r.hitFlashMs = 140;
     const dir = stepToward(fromX, fromY, r.x, r.y, 0);
     const nx = dir.dist > 0.5 ? dir.x : r.x >= fromX ? 1 : -1;
     const ny = dir.dist > 0.5 ? dir.y : 0;
-    r.kx = nx * RED_KNOCKBACK_SPEED;
-    r.ky = ny * RED_KNOCKBACK_SPEED;
+    r.kx = nx * speed;
+    r.ky = ny * speed;
     r.retargetMs = 0;
     this.fxSprite(TEX.hit, r.x, r.y - 40, 0.8, 1.4, 200, {});
     this.sfx.hit();
