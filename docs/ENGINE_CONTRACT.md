@@ -49,8 +49,13 @@ hero/keyboard sides. Brawl, Little Houses and Mushroom Hunt use seasons; Gold Mo
   door; the house opens immediately and spawns 2–3 mushrooms, 60% green / 40% red with ≥1 red and ≥1
   green per round) then 20 s **collect** phase (stand within 40 px and wait 1.0 s per mushroom; green
   +10, red +20; leaving resets progress; one collector per mushroom, sticky, greedy nearest matching
-  with P1 tie-break). Any action press that is not a valid knock is an **attack** — the attacker's
-  entire cumulative score drops to 0 immediately (the other hero untouched). Both heroes always have
+  with P1 tie-break). Any action press that is not a valid knock is a **swing**: **hit-only attack
+  penalty** — only when at least one active mushroom (`spawning`/`ready`/`collecting`) is within
+  `ATTACK_RADIUS = 60` px of the hero does it wipe the attacker's entire cumulative score to 0
+  immediately (the other hero untouched; hit mushroom's collect wait resets to 0; one penalty for
+  multiple hits; never collects/pays). With no active mushroom in range the swing is a harmless
+  **whiff** (pale arc, `WHIFF!` floater, no penalty/banner/red flash/score change) — applies to empty
+  air, opened houses, collect phase, intro/roundEnd and zero-knock rounds. Both heroes always have
   5/5 hearts (no combat/damage). Zero knocks at timeout → `NO KNOCKS!` round consumed. After round 4,
   higher cumulative score wins (tie = draw; no `trustWinner`), reason `4 rounds complete`, kicker
   `ROUND COMPLETE · <SEASON>` (`ROUND COMPLETE · SPRING` / `ROUND COMPLETE · RANDOM SEASON`). Metadata:
@@ -59,8 +64,10 @@ hero/keyboard sides. Brawl, Little Houses and Mushroom Hunt use seasons; Gold Mo
 
 Hero sprites are canonically right-facing. Mario and Luigi use photo cutouts in Brawl and Little Houses
 (Mario's cutout is mirrored before the M is drawn; Luigi's photographed power glove is removed from the
-sprite and drawn in-game); Peach, Daisy, Bowser and Waluigi are procedural voxel art in Brawl/Little
-Houses and all six heroes are procedural in Mushroom Hunt. Gold Mountain cars are procedural 3-view
+sprite and drawn in-game); Peach, Daisy, Bowser and Waluigi are procedural voxel art
+(`src/games/platformer/hero-art.ts`). Mushroom Hunt shares Brawl's hero art — the same `/sprites/mario.png`
++ `/sprites/luigi.png` photo sprites and `drawHeroArt` voxels — displayed 92 px tall (Brawl 124 px), so
+changes to those assets/`hero-art.ts` flow into Mushroom Hunt. Gold Mountain cars are procedural 3-view
 sprites (side 80×38, rear/front 48×46) for all six heroes with visible drivers baked in; the photo
 cutouts in `public/sprites/cars/` are kept as reference/inspiration only and are not loaded at runtime.
 This document remains the authority for the shell contract and the boundary between engine and
@@ -72,7 +79,7 @@ minigames.
 | --- | --- | --- |
 | `src/games/<id>/**` | Game | Owns everything inside the 16:9 mount. Keep the game's exported `MinigameDefinition`. Pure rules/constants belong in `rules.ts`, not duplicated in the scene. |
 | `src/engine/**`, `src/ui/**`, `src/main.ts`, `index.html` | Engine | Do not edit for gameplay needs. If a real contract gap blocks a game, make the smallest change, update this document, and report it. |
-| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach, Daisy, Bowser and Waluigi are procedural right-facing voxel art (`src/games/platformer/hero-art.ts` / each game's `art.ts`), not photos; Mushroom Hunt draws all six heroes procedurally and loads no image files. |
+| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach, Daisy, Bowser and Waluigi are procedural right-facing voxel art (`src/games/platformer/hero-art.ts` / each game's `art.ts`), not photos. Brawl, Little Houses and Mushroom Hunt load the same two `/sprites/{mario,luigi}.png` files; Mushroom Hunt has no hero art of its own and imports `src/games/platformer/hero-art.ts` (`drawHeroArt`/`HERO_ART`/`HeroArtId`) for the other four, so edits there affect both Brawl and Mushroom Hunt. |
 | `public/sprites/cars/{mario,luigi,peach,daisy}.png` | Sprites (reference) | Toy-car photo cutouts from `assets/cars/*.jpg` (4000×3000 photos), mirrored to face right, content height 340 px, no drivers baked in. **Reference/inspiration only since Gold Mountain v2** — the game draws its own procedural 3-view cars and makes no `/sprites/cars/*.png` requests at runtime. Do not overwrite or restore unmirrored/untrimmed versions. Pipeline/verification: `assets/cars/processed/`, `public/sprites/cars/README.md`. |
 | `assets/`, `assets/cars/` | Source photos | Do not modify the source photos. Player-sprite scripts/previews live in `assets/processed/` (`public/sprites/README.md`); car scripts/meta/previews live in `assets/cars/processed/` (`public/sprites/cars/README.md`). |
 
@@ -109,11 +116,11 @@ src/games/gold-mountain/art.ts    procedural 2-layer mountain/8×6-tunnel board,
 src/games/gold-mountain/sfx.ts    WebAudio-synth SFX (pickup, engine, turn blip, alarm, thud, wait, warp, round win, out, fanfare, tick, time-up)
 src/games/gold-mountain/rules.test.ts pure Gold Mountain rule tests (91 tests)
 src/games/mushroom-hunt/index.ts  mushroomHuntGame definition (usesRoundLength: false, usesDifficulty: false, usesSeason: true, 4-dir sideKeys + 6-hero Move/Knock controls) + create(ctx), season resolution, pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
-src/games/mushroom-hunt/rules.ts  pure constants + helpers (4×2 grid/8 houses+plaza, collision, seasons, phases/timers, stash generator 2–3/house 60/40 with forced red+green, `resolveAction` knock-vs-attack, `stepCollection` 1 s wait/sticky/nearest matching, score helpers + attack wipe + winner, spawn spots, input/copy)
-src/games/mushroom-hunt/scene.ts  MushroomHuntScene (Phaser.Scene): phase machine, 10-code input, players, houses, mushrooms, collect ring/bar, attack penalty FX, weather, chips/banners, HUD push, debug methods
-src/games/mushroom-hunt/art.ts    procedural seasonal backdrop, houses, 6 self-contained hero sprites, green/red mushrooms, FX, weather sprites
-src/games/mushroom-hunt/sfx.ts    WebAudio-synth SFX (start chime, knock, door open, spawn, collect start/green/red, penalty, round end, no-knock, tick, time up)
-src/games/mushroom-hunt/rules.test.ts pure Mushroom Hunt rule tests (53 tests)
+src/games/mushroom-hunt/rules.ts  pure constants + helpers (4×2 grid/8 houses+plaza, collision, seasons, phases/timers, stash generator 2–3/house 60/40 with forced red+green, `ATTACK_RADIUS`/`isActiveMushroomState`/`mushroomsInAttackRange`/`resolveAction` knock/attack(hits)/whiff + `WHIFF_FLOATER`, `stepCollection` 1 s wait/sticky/nearest matching, score helpers + attack wipe + winner, spawn spots, input/copy)
+src/games/mushroom-hunt/scene.ts  MushroomHuntScene (Phaser.Scene): preloads shared `/sprites/{mario,luigi}.png`, phase machine, 10-code input, players (shared Brawl hero textures, 92 px tall), houses, mushrooms, collect ring/bar, mushroom-hit penalty FX + harmless whiff FX, weather, chips/banners, HUD push, debug methods
+src/games/mushroom-hunt/art.ts    procedural seasonal backdrop, houses, green/red mushrooms, FX, weather sprites; hero textures via shared `../platformer/hero-art` (`HERO_TEX`: photo keys for Mario/Luigi, `mh-hero-<id>` canvases via `drawHeroArt` for Peach/Daisy/Bowser/Waluigi; no own hero grids)
+src/games/mushroom-hunt/sfx.ts    WebAudio-synth SFX (start chime, knock, door open, spawn, collect start/green/red, soft whiff swish, penalty, round end, no-knock, tick, time up)
+src/games/mushroom-hunt/rules.test.ts pure Mushroom Hunt rule tests (57 tests)
 public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification); cars/{mario,luigi,peach,daisy}.png + cars/README.md (reference-only cutouts, not loaded by gameplay)
 assets/                        source photos + assets/processed/ sprite scripts/previews + assets/cars/ (car photos + processed/ scripts/meta/previews)
 docs/ENGINE_CONTRACT.md        this file
@@ -616,10 +623,10 @@ back to `DIFFICULTY_OPTIONS`); set `sideKeys` to override lobby key labels per s
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **351 tests** today —
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **355 tests** today —
   40 config + 19 registry (engine 59), 98 platformer rules (`platformer/rules.test.ts`), 50 Little
   Houses rules (`little-houses/rules.test.ts`), 91 Gold Mountain rules
-  (`gold-mountain/rules.test.ts`) and 53 Mushroom Hunt rules
+  (`gold-mountain/rules.test.ts`) and 57 Mushroom Hunt rules
   (`mushroom-hunt/rules.test.ts`). Pure gameplay helpers can be tested the same way. Because
   `registry.test.ts` imports the registered game definitions (and asserts order `['platformer',
   'little-houses', 'gold-mountain', 'mushroom-hunt']`), every game `index.ts` must be Node-import-safe
@@ -693,14 +700,19 @@ back to `DIFFICULTY_OPTIONS`); set `sideKeys` to override lobby key labels per s
   `scores`/`hp`/`maxHp`, `houses` 8 × `{ number, col, row, x, y, doorX, doorY, opened, knockedBy,
   mushrooms }`, `mushrooms` `{ id, house, color, points, x, y, state: 'spawning' | 'ready' |
   'collecting' | 'collected' | 'gone', progressMs, collectorId }`, `players` active two with
-  `score`/`knockedHouse`/`knockCount`/`attackPenalties`/`collectingId`, `lastPenalty`, `lastReason`,
-  `input`, `constants`, `paused`/`ended`; booting/destroyed snapshot has resolved season + roster),
-  `placePlayer(hero, x, y)`, `knockHouse(houseNumber, byHero?)` (real knock path, position-independent,
-  knock phase only, closed house 1..8, active hero not yet knocked), `attack(hero)` (always applies the
-  real penalty, even at a valid door), `setPhaseTimeLeft(ms)` (clamped to phase length),
-  `collectMushroom(id, hero?)` (real collect path +10/+20), `setMushroomProgress(id, ms)` (0..1000;
-  1000 completes), `forceRoundEnd()` (collect or knock-with-knocks → remaining vanish for 0 → roundEnd;
-  knock with no knocks → noKnock). See `docs/MUSHROOM_HUNT.md` for full shapes.
+  `score`/`knockedHouse`/`knockCount`/`attackPenalties`/`whiffs`/`collectingId`, `lastPenalty`
+  (`{ hero, side, hitIds, lostPoints, scoreBefore, round }`, no reason field), `lastWhiff`
+  (`{ hero, side, round }` or null), `lastReason`, `input`, `constants` (incl. `ATTACK_RADIUS = 60`),
+  `paused`/`ended`; booting/destroyed snapshot has resolved season + roster), `placePlayer(hero, x, y)`,
+  `knockHouse(houseNumber, byHero?)` (real knock path, position-independent, knock phase only, closed
+  house 1..8, active hero not yet knocked), `attack(hero)` (runs the **real action-key swing path** at
+  the hero's position and returns `{ outcome: 'knock' | 'attack' | 'whiff', penalty, hitIds }`, or
+  `null` for an inactive/ended/destroyed hero; hits only when an active mushroom is within 60 px, so
+  place the hero near a mushroom to force a hit; never a forced penalty), `setPhaseTimeLeft(ms)`
+  (clamped to phase length), `collectMushroom(id, hero?)` (real collect path +10/+20),
+  `setMushroomProgress(id, ms)` (0..1000; 1000 completes), `forceRoundEnd()` (collect or
+  knock-with-knocks → remaining vanish for 0 → roundEnd; knock with no knocks → noKnock). See
+  `docs/MUSHROOM_HUNT.md` for full shapes.
 - None of the debug hooks (`__minigameDebug`, `__platformerDebug`, `__littleHousesDebug`,
   `__goldMountainDebug`, `__mushroomHuntDebug`) is installed in production builds (`vite build`); keep
   new hooks dev-only, minimal, and cleaned up on destroy. `setEnemyFuse` and the other dev-hook

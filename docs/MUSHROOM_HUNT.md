@@ -20,14 +20,15 @@ everything inside the 16:9 mount.
 | File | Role |
 | --- | --- |
 | `index.ts` | `mushroomHuntGame: MinigameDefinition` (metadata, `usesRoundLength: false`, `usesDifficulty: false`, `usesSeason: true`, `sideKeys`, 6-hero `controls`, Node-import-safe `create`), season resolution once per match, lazy Phaser + scene import, boot-failure card + cache-busted chunk retry, Phaser 3.90 visibility-listener leak cleanup, dev-only `window.__mushroomHuntDebug` |
-| `rules.ts` | Pure constants + helpers: 8-house grid, collision, seasons, phases/timers, HUD helpers, stash generator (2–3 per house, 60/40 colors, guaranteed red + green per round), score helpers (collect +10/+20, attack wipe), knock tracker/action resolution (`promptHouse`/`resolveAction`), collect step (`stepCollection`, `collectEndReason`, `waitLabel`), mushroom spawn spots, input sides, intro/prompt copy |
-| `rules.test.ts` | 53 pure tests (grid/layout/collision, seasons, stashes, scoring/penalty/winner, knock rules + attack reasons, phases/rounds/HUD, 1 s collection wait/sticky/ties/reset, spawn spots, input/hints) |
-| `art.ts` | Procedural runtime canvas art: seasonal 1280×720 backdrop (ring road, boulevard, cobble lanes, 8 lots with lawns/gardens/fences/backyards, plaza + blocky mushroom mosaic + decorative planters, seasonal trees/dressing), 8 house palettes × 4 seasons (roof sign board, door, windows, flower boxes, snow caps), open-door overlay, door glow, 6 blocky hero sprites, green/red mushrooms, FX (star, puff, swat arc, spark), weather sprites |
-| `scene.ts` | `MushroomHuntScene` (Phaser.Scene): phase machine, input, players, houses, mushrooms, 1 s collect ring/bar, attack penalty FX, weather, chips/banners, HUD push, debug methods |
-| `sfx.ts` | Try/catch-guarded WebAudio synth SFX (start chime, knock, door open, spawn, collect start, green/red collect dings, penalty, round end, no-knock, tick, time up), `close()` on destroy |
+| `rules.ts` | Pure constants + helpers: 8-house grid, collision, seasons, phases/timers, HUD helpers, stash generator (2–3 per house, 60/40 colors, guaranteed red + green per round), score helpers (collect +10/+20, attack wipe), knock tracker/action resolution (`promptHouse`/`resolveAction`, `mushroomsInAttackRange`, `isActiveMushroomState`, `ATTACK_RADIUS`), collect step (`stepCollection`, `collectEndReason`, `waitLabel`), mushroom spawn spots, input sides, intro/prompt/whiff copy |
+| `rules.test.ts` | 57 pure tests (grid/layout/collision, seasons, stashes, scoring/penalty/winner, knock rules + mushroom-hit vs whiff attack resolution + exact attack radius, phases/rounds/HUD, 1 s collection wait/sticky/ties/reset, spawn spots, input/hints) |
+| `art.ts` | Procedural runtime canvas art: seasonal 1280×720 backdrop (ring road, boulevard, cobble lanes, 8 lots with lawns/gardens/fences/backyards, plaza + blocky mushroom mosaic + decorative planters, seasonal trees/dressing), 8 house palettes × 4 seasons (roof sign board, door, windows, flower boxes, snow caps), open-door overlay, door glow, green/red mushrooms, FX (star, puff, red hit swat arc, pale whiff arc, spark), weather sprites. **Heroes reuse Block Bros. Brawl art:** `HERO_TEX` maps Mario/Luigi to the preloaded photo sprites (`/sprites/mario.png`, `/sprites/luigi.png`, keys `mario`/`luigi`) and Peach/Daisy/Bowser/Waluigi to `mh-hero-<id>` canvases drawn with the platformer's shared `drawHeroArt` / `HERO_ART` (`../platformer/hero-art`) |
+| `scene.ts` | `MushroomHuntScene` (Phaser.Scene): `preload()` loads `/sprites/mario.png` + `/sprites/luigi.png` under the same keys as Brawl; phase machine, input, players (shared hero textures, 92 px standing height), houses, mushrooms, 1 s collect ring/bar, mushroom-hit penalty FX, harmless whiff FX, weather, chips/banners, HUD push, debug methods |
+| `sfx.ts` | Try/catch-guarded WebAudio synth SFX (start chime, knock, door open, spawn, collect start, green/red collect dings, soft whiff swish, penalty, round end, no-knock, tick, time up), `close()` on destroy |
 
-No image files are loaded at runtime (all six heroes — including Mario and Luigi — are self-contained
-procedural blocky sprites), no new dependencies, no external assets or network.
+No new dependencies, no external assets or network. The only image files loaded are the two existing
+platformer/Brawl sprites `/sprites/mario.png` and `/sprites/luigi.png`; the four voxel heroes are the exact
+same pixels as Brawl via the shared `drawHeroArt`.
 
 ## Lobby metadata & controls
 
@@ -67,11 +68,18 @@ controls: {
 - Movement is 4-directional at 230 px/s; diagonals are normalized (each axis × 1/√2). Facing flips with the
   last horizontal direction (P1 starts facing right, P2 facing left). Collision is circle-vs-expanded-rect
   axis-separated sliding against the 8 house bodies + play bounds.
-- **Action key rule (core):** F / Num 0 is a valid, safe **knock** ONLY when pressed during `knock` phase, within
-  `KNOCK_RADIUS = 52` px of a **closed** house's door, by a hero who has **not knocked yet** that round. In every
-  other situation it is an **attack**: away from any door, a second press (including at the house the hero just
-  knocked), at an already-opened house, or at any time during `intro` / `collect` / `noKnock` / `roundEnd`.
-  Attacking never collects mushrooms.
+- **Action key rule (core, v2):** F / Num 0 is a valid, safe **knock** ONLY when pressed during `knock` phase,
+  within `KNOCK_RADIUS = 52` px of a **closed** house's door, by a hero who has **not knocked yet** that round.
+  Knock always takes precedence over nearby mushrooms. In every other situation the hero swings: it is an
+  **attack penalty** ONLY when at least one active mushroom (spawned this round and not yet collected/gone:
+  `spawning`, `ready` or `collecting`) is within `ATTACK_RADIUS = 60` px of the hero — the hero's whole
+  cumulative score becomes 0. If **no** active mushroom is in reach (empty air, away from doors, at an open
+  house with no active mushrooms nearby, a second press away from mushrooms, intro / round beats / zero-knock
+  rounds, or a lone `collected`/`gone` mushroom) the swing is a harmless **WHIFF**: no penalty, no score
+  change, no banner, no red flash. Attacking/hitting never collects a mushroom and never gives points.
+- Lobby copy: tagline `Knock on doors, collect mushrooms — attack a mushroom and your points drop to 0!`;
+  description explains green +10 / red +20, the 1 s wait, that hitting a mushroom with a swing is an attack
+  that wipes the whole score to 0, that swinging at empty air is a harmless whiff, 4 rounds and the seasons.
 
 ## Roster & HUD
 
@@ -95,17 +103,22 @@ controls: {
   status chips or the R1–R4 chips, the prompt drops below the door (`doorY + 32`) so it stays readable and
   never sits under a chip.
 - Intro banner (depth 2300, fades in/out during the 1.5 s `intro`): title `ROUND n / 4 · MUSHROOM HUNT!`,
-  season tagline, `P1  W A S D + F  KNOCK!`, `P2  ARROW KEYS + NUM 0  KNOCK!`,
-  `F / NUM 0 AT A DOOR = KNOCK` and `ANYWHERE ELSE = ATTACK! YOUR SCORE = 0!` (arrow keys spelled out; no
-  thin arrow glyphs in hints).
+  season tagline, `P1  W A S D + F  KNOCK!`, `P2  ARROW KEYS + NUM 0  KNOCK!`, then three rule lines:
+  `F / NUM 0 AT A DOOR = KNOCK` (cream), `ATTACKING A MUSHROOM = YOUR SCORE 0!` (red) and
+  `SWINGING AT NOTHING IS HARMLESS!` (green) — arrow keys spelled out, no thin arrow glyphs in hints.
 - Transient flash banners (depth 2200 at y = 392, delta-driven, cleared on round start): `COLLECT! · WAIT 1s AT
   EACH MUSHROOM!`, `HOUSE #n OPEN!` + `k MUSHROOMS!` floaters at the house, `NO ATTACKING! · POINTS WIPED!
-  <NAME> · <reason>`, `ROUND n DONE! · P1 <NAME> <score> · P2 <NAME> <score>`, `NO KNOCKS! · NO MUSHROOMS THIS
-  ROUND!`, `TIME'S UP! · k MUSHROOMS GONE · 0 PTS`.
-- Attack penalty feedback: hero swats (lunge + tilt) with a red/white swat-arc sprite, red tint flash, 420 ms
-  full-screen red flash (alpha up to 0.3), floating `-<lost> PTS!` (or `0 PTS!` when they had nothing) above the
-  hero, `NO ATTACKING!` banner naming the hero and reason (`NOT AT A DOOR` / `ONE KNOCK PER ROUND` / `HOUSE
-  ALREADY OPEN` / `KNOCK ONLY IN KNOCK TIME`), camera shake, sad descending SFX, HUD score → 0 immediately.
+  <NAME> · HIT A MUSHROOM!` (or `HIT 2 MUSHROOMS!` when several were in reach), `ROUND n DONE! · P1 <NAME>
+  <score> · P2 <NAME> <score>`, `NO KNOCKS! · NO MUSHROOMS THIS ROUND!`, `TIME'S UP! · k MUSHROOMS GONE · 0 PTS`.
+- Attack penalty feedback (only when the swing hits ≥1 active mushroom): hero swats (lunge + tilt) with a
+  red/white swat-arc sprite, red tint flash, 420 ms full-screen red flash (alpha up to 0.3), floating
+  `-<lost> PTS!` (or `0 PTS!` when they had nothing) above the nameplate, `NO ATTACKING!` banner naming the
+  hero and hit count, small red burst at each hit mushroom (its wait progress restarts from 0), camera shake,
+  sad descending SFX, HUD score → 0 immediately. One swing hitting two mushrooms is one penalty.
+- Harmless whiff feedback: same swing animation in a pale-blue swat arc (no red flash, no red tint, no
+  banner, no shake, no score change), a small neutral `WHIFF!` floater above the nameplate and a soft swish
+  SFX. `whiffs` increments per hero; `lastWhiff = { hero, side, round }` is recorded; `lastPenalty` is
+  untouched. Both floaters sit at `y - 124/126` so they clear the (now taller) nameplate.
 
 ## House grid & layout (fixed 4 × 2)
 
@@ -130,7 +143,8 @@ controls: {
   doors in bounds and outside all bodies, fronts reachable, spawns free and on the plaza.
 - Rendering order: backdrop 0, weather behind 12, houses & ground entities `100 + y` (houses use their front
   base `house.y + 40`; players use feet y; mushrooms use ground y), weather front 1500, FX 1600, prompts 1700,
-  nameplates 1800, collect ring/bar 1850, wait labels 1880, floating text 1900, `OPEN!` signs 2050, chips 2100,
+  nameplates 1800, collect ring/bar 1850, wait labels 1880, roof number badges + `OPEN!` signs 2050, floating text
+  2080 (above signs so `WHIFF!` / `-N PTS!` / `+10` floaters stay readable at doors; below chips/banners), chips 2100,
   flash banners 2200, intro banner 2300, red penalty flash 2400.
 
 ## Constants & balance
@@ -147,7 +161,8 @@ controls: {
 | `MUSHROOM_WAIT_MS` | 1000 | per-mushroom wait to collect |
 | `MUSHROOM_SPAWN_MS` | 320 | pop-in time (`spawning` → `ready`) |
 | `KNOCK_HOP_MS` | 260 | hero hop when a knock registers |
-| `ATTACK_SWING_MS` | 420 | attack swat / red flash / penalty flash length |
+| `ATTACK_SWING_MS` | 420 | swing animation length for both hits and whiffs; red penalty flash length |
+| `ATTACK_RADIUS` | 60 px | **attack reach**: a swing is a penalised attack only when an active mushroom is within this centre-to-centre distance; kept ≥ `COLLECT_RADIUS` so standing at a collectable mushroom is always a hit |
 | `KNOCK_RADIUS` | 52 px | around a closed door for a valid knock |
 | `COLLECT_RADIUS` | 40 px | hero-to-mushroom centre distance to start/keep collecting |
 | `MUSHROOM_RADIUS` | 17 px | spawn validity radius |
@@ -177,9 +192,10 @@ delta (`MAX_FRAME_MS = 100`). Timer expiry is processed before input each frame.
 1. **Round start (`startRound(round)`):** round number set; knocks reset (`{ left: null, right: null }`);
    previous round's mushrooms destroyed; flash banners cleared; all 8 houses closed (open overlay and `OPEN!`
    sign hidden, badge restored, wobble/tint reset); stashes regenerated; both heroes reset to their plaza spawn
-   with 0 knock counters and 0 timers (cumulative scores and cumulative attack-penalty counts persist);
+   with 0 knock counters and 0 timers (cumulative scores, attack-penalty counts and whiff counts persist);
    intro banner shows `ROUND n / 4 · MUSHROOM HUNT!`; `intro` 1.5 s; start chime.
-2. **intro (1.5 s):** movement, action keys and timers are inert except countdown; HUD shows `00:10`.
+2. **intro (1.5 s):** movement and timers are inert except countdown (HUD shows `00:10`); an action press
+   swings harmlessly (whiff — no mushrooms are spawned yet, so it can never penalise).
 3. **knock (10 s):** heroes move; closed-house doors show prompt + glow for heroes who may still knock. A valid
    action press calls `registerKnock(side, houseNumber)`:
    - records `knocks[side] = n`, `knockedHouse = n`, `knockCount += 1`, hero hops, faces the door;
@@ -188,7 +204,8 @@ delta (`MAX_FRAME_MS = 100`). Timer expiry is processed before input each frame.
    - immediately spawns that house's stash mushrooms in its front garden (`spawning` 320 ms → `ready`);
    - if **both** players have knocked now (same or different houses), the knock phase ends immediately and
      `collect` begins (`COLLECT!`, `collectStart` SFX, 20 s clock). A single knock never ends knock early: the
-     knocked hero keeps walking but gets no prompt, and further action presses are attacks.
+     knocked hero keeps walking but gets no prompt; a further action press is a swing — harmless whiff if no
+     active mushroom is within 60 px, or an attack penalty if one of the just-spawned mushrooms is in reach.
    - **Knock timer hits 0:** at least one knock → `collect` begins with whatever spawned; zero knocks →
      `noKnock`.
 4. **collect (20 s):** spawned mushrooms are collectible through `stepCollection` (see below). Hero standing
@@ -200,13 +217,16 @@ delta (`MAX_FRAME_MS = 100`). Timer expiry is processed before input each frame.
    - Collect ends as **all collected** as soon as no `spawning`/`ready`/`collecting` mushroom remains → `roundEnd`.
    - Collect timer 0 (or `forceRoundEnd`) → every remaining `spawning`/`ready`/`collecting` mushroom becomes
      `gone` for 0 points (puff + `TIME'S UP! · k MUSHROOMS GONE · 0 PTS` banner + time-up SFX) → `roundEnd`.
-   - Attacking does not stop or block collecting; after a wipe a hero simply continues earning from 0.
+   - Pressing F / Num 0 during collect is a swing: near an active mushroom (including the one being waited
+     on) it hits → attack penalty, and the hit mushroom's wait resets to 0 (the hero keeps collecting only by
+     waiting a fresh full second while in range); away from every active mushroom it is a harmless whiff.
+     A penalty does not otherwise pause collecting: after a wipe a hero can earn again from 0.
 5. **noKnock (900 ms):** zero-knock timeout. `NO KNOCKS! · NO MUSHROOMS THIS ROUND!` banner, no house opened, no
    mushrooms spawned, scores unchanged, round still consumed. Then next round intro, or finish after round 4.
 6. **roundEnd (1000 ms):** `ROUND n DONE!` banner with both cumulative scores (`P1 <NAME> <score> · P2 <NAME>
    <score>`), round-end fanfare; HUD clock 0. When the beat expires: round < 4 → `startRound(round + 1)`;
-   after round 4 → finish. Other heroes' keys stay inactive; a stray action press during either beat is an
-   attack (`wrong-phase`) and wipes that hero's cumulative score.
+   after round 4 → finish. Other heroes' keys stay inactive; a stray action press during either beat is a
+   harmless whiff (the collect mushrooms are already collected/gone, so nothing can be hit).
 7. **finish:** once after round 4's result beat: `makeResult(score, hp, maxHp, roster, '4 rounds complete')`
    (higher cumulative score wins, tie = draw). The engine destroys the instance on results, which removes the
    dev hook until Play Again creates a fresh instance (round 1, 0–0, fresh stashes, season re-rolled if Random).
@@ -224,18 +244,39 @@ delta (`MAX_FRAME_MS = 100`). Timer expiry is processed before input each frame.
   mushroom `collected`. The function is pure (never mutates inputs, returns fresh arrays), handles
   zero/negative/NaN dt and empty player lists.
 
-### Attack penalty (core rule)
+### Attack penalty & harmless whiff (core rule)
 
-`resolveAction(phase, knockedHouse, x, y, opened)` returns `{ kind: 'knock', houseNumber }` or
-`{ kind: 'attack', reason }` with reasons checked in order: `wrong-phase` (not knock phase), `already-knocked`
-(hero already knocked this round), then a closed door within 52 px → knock; else `house-open` (an opened
-house's door is in reach) or `no-door`. Every attack calls `registerAttack(side, reason)`:
-`score = applyAttackPenalty(score, hero)` (that hero's whole **cumulative** score → 0; other hero unchanged;
-works when the score is already 0), `attackPenalties += 1`, `lastPenalty = { hero, side, reason, lostPoints,
-scoreBefore, round }`, `lastReason = "<Name> attacked (<reason>) — points wiped to 0!"`, swat + red flash +
-banner + floater + sad SFX (see HUD section). `applyAttackPenalty` returns a new score map. Because knocks are
-the only safe action presses, scoring points and then pressing F / Num 0 at the wrong moment always costs
-everything earned so far.
+Pure helpers in `rules.ts`:
+
+- `ATTACK_RADIUS = 60` (px, centre to centre; ≥ `COLLECT_RADIUS = 40`).
+- `isActiveMushroomState(state)` → true only for `spawning`, `ready`, `collecting` (`collected` / `gone` can
+  never be hit).
+- `mushroomsInAttackRange(x, y, mushrooms, radius = ATTACK_RADIUS)` → active mushrooms within the radius
+  (inclusive boundary, `<= radius + 1e-9`), nearest first and then lower id; ignores non-finite coordinates.
+- `resolveAction(phase, knockedHouse, x, y, opened, mushrooms = [], attackRadius = ATTACK_RADIUS, knockRadius = KNOCK_RADIUS)`
+  returns one of:
+  - `{ kind: 'knock', houseNumber }` — only during `knock` phase, for a hero who has not knocked yet, when a
+    closed house's door is within `KNOCK_RADIUS`. **Knock always wins**, even if a mushroom is also in reach.
+  - `{ kind: 'attack', hits }` — otherwise, when `mushroomsInAttackRange(...)` finds ≥ 1 active mushroom;
+    `hits` lists every hit mushroom (id, x, y, state, color) and is read-only (never mutates or collects).
+  - `{ kind: 'whiff' }` — otherwise (no active mushroom in reach).
+
+Scene handling (shared by real keys and debug `attack`):
+
+- **Attack hit → `registerAttack(side, hits)`:** `score = applyAttackPenalty(score, hero)` (that hero's whole
+  **cumulative** score → 0; the other hero unchanged; also "wipes" a score that is already 0),
+  `attackPenalties += 1`, every hit mushroom that was `collecting` resets to `ready` with `progressMs = 0`
+  and `collectorId = null` (never removed, never collected, no points), `lastPenalty = { hero, side, hitIds,
+  lostPoints, scoreBefore, round }`, `lastReason = "<Name> swung at a mushroom (n) — points wiped to 0!"`,
+  red swat arc + red flash + banner `NO ATTACKING! / POINTS WIPED! <NAME> · HIT A MUSHROOM!` (or
+  `HIT n MUSHROOMS!`) + `-<lost> PTS!`/`0 PTS!` floater + red burst on each hit mushroom + shake + sad SFX.
+  Several mushrooms in reach = one swing, one penalty, all listed in `hitIds`.
+- **Whiff → `registerWhiff(side)`:** `whiffs += 1`, swing animation with a pale-blue swat arc, neutral
+  `WHIFF!` floater, soft swish SFX; `lastWhiff = { hero, side, round }`, `lastReason = "<Name> swung at
+  nothing — harmless whiff!"`; no score change, no penalty, no banner/red flash/shake, `lastPenalty`
+  untouched.
+- `applyAttackPenalty(score, attacker)` is a pure helper returning a new score map. Points are only ever
+  gained by the 1 s collection wait, never by a swing.
 
 ## Seasons & weather (cosmetic)
 
@@ -264,35 +305,47 @@ freezes with pause/blur/teardown.
   canopy + step, seasonal roof dressing (winter snow cap + icicles + chimney snow; spring blossom clusters +
   vines; summer leaf sprigs; autumn leaves + pumpkins). Open houses overlay a warm doorway (`mh-door-open`)
   and an `OPEN!` sign.
-- **Heroes (`mh-hero-<id>`, 20×32 grid at 4 px cells = 80×128; Bowser 24×32 = 96×128):** all six are
-  self-contained blocky sprites displayed 82 px tall (Bowser 86 px): Mario cyan cap with white **M**, cyan
-  shirt, purple overalls, white gloves, mustache; Luigi orange cap with white **L**, orange shirt, blue
-  overalls; Peach blonde hair, crown, pink dress, blue brooch; Daisy brown hair, flower crown, orange dress;
-  Bowser bulky with cream horns, red mane, orange body, green spiked shell rim, yellow belly, spiked cuffs;
-  Waluigi purple cap with yellow **Γ**, lanky purple body, dark overalls, pink nose, zigzag mustache. Each
-  has ground shadow, hero-coloured facing chevron, `P1`/`P2` + name plate, hop on knock, swat lunge/tilt +
-  red tint on attack, idle walk bob.
+- **Heroes — same art as Block Bros. Brawl (shared, not redrawn):**
+  - **Mario & Luigi:** the exact platformer photo sprites `/sprites/mario.png` (460×768, cyan figure with
+    unmirrored **M**) and `/sprites/luigi.png` (416×768, orange figure with **L**), loaded in
+    `MushroomHuntScene.preload()` under texture keys `mario` / `luigi` (identical to Brawl's preload).
+  - **Peach, Daisy, Bowser & Waluigi:** the platformer's shared voxel art — `art.ts` imports
+    `HERO_TEX_W`/`HERO_TEX_H`/`drawHeroArt` (`HeroArtId`) from `../platformer/hero-art` and builds
+    `mh-hero-<id>` canvases (80×128) with `drawHeroArt(g, id)`. Mushroom Hunt no longer has its own hero
+    grids/palettes or `drawMatrix`; the old custom sprites are deleted.
+  - `HERO_TEX` maps each `PlayerId` to its texture key; every hero is displayed **92 px tall**
+    (`HERO_DRAW_H = 92` for all six, width follows each texture's aspect: photo Mario ≈ 55 px, Luigi ≈ 50 px,
+    voxel heroes 57.5 px; Brawl uses 124 px). Origin is bottom-centre `(0.5, 1)` at feet, scale =
+    `92 / sprite.height` (works for the 768 px PNGs and the 128 px voxel canvases alike), `flipX` mirrors for
+    left facing. Each has a 57 px ground shadow (scale 0.95), hero-coloured facing chevron, `P1`/`P2` + hero
+    name plate anchored at `feet y - 92 - 10`, hop on knock, swat lunge/tilt with red tint on a hit, idle
+    walk bob. Movement/collision is unchanged (`PLAYER_RADIUS = 15` at the feet; sprites are visual only).
+  - Verified against Brawl with side-by-side crops of all six heroes (`mh2-compare-{mario,luigi,peach,daisy,
+    bowser,waluigi}.png`): identical art apart from the scale.
 - **Mushrooms (`mh-mush-green` / `mh-mush-red`, 64×64 canvas displayed 46 px):** blocky outline, green cap
   with cream spots / red cap with white spots, highlight + shade, big cute eyes with pupils/sparkle, blush,
   smile, tan stem with shade, little brown feet, growing pop-in, gentle idle wobble/bob + orbiting sparkle.
 - **SFX (`sfx.ts`):** optional WebAudio synth, every call try/catch-guarded and fail-silent; `close()` on
   destroy closes the AudioContext. Sounds: start chime, knock, door open, spawn, collect start, collect green
-  (two-note ding), collect red (higher jackpot), penalty (descending buzzer), round end fanfare, no-knock womp,
-  tick (last 3 s, higher on the last second), time up.
+  (two-note ding), collect red (higher jackpot), whiff (soft quick swish — no sad tone), penalty (descending
+  buzzer, only when a swing hits a mushroom), round end fanfare, no-knock womp, tick (last 3 s, higher on the
+  last second), time up.
 
 ## Debug hook (dev only)
 
 `window.__mushroomHuntDebug` exists only when `import.meta.env.DEV`, is installed at `create()` and removed in
 `teardown()` if still ours; absent from production builds (verified by grep). All methods drive the real code
-paths, return `false` when not applicable/ended/destroyed, and the wrapper returns boot snapshots before the
-scene is ready.
+paths and the wrapper returns boot snapshots before the scene is ready; boolean methods return `false` when
+not applicable, `attack` returns `null` when the hero is inactive/ended/destroyed.
 
 ```ts
+interface MushroomHuntSwingResult { outcome: 'knock' | 'attack' | 'whiff'; penalty: boolean; hitIds: number[] }
+
 interface MushroomHuntDebugApi {
   snapshot(): MushroomHuntLiveSnapshot | MushroomHuntBootSnapshot;
   placePlayer(hero: PlayerId, x: number, y: number): boolean;   // active hero -> nearest walkable spot
   knockHouse(houseNumber: number, byHero?: PlayerId): boolean;  // real knock path, position-independent (knock phase only)
-  attack(hero: PlayerId): boolean;                              // real penalty, always a wipe (even at a door)
+  attack(hero: PlayerId): MushroomHuntSwingResult | null;       // real action-key swing (knock / hit-penalty / whiff)
   setPhaseTimeLeft(ms: number): boolean;                        // clamp 0..PHASE_MS[phase]
   collectMushroom(id: number, hero?: PlayerId): boolean;        // real collect path (+10/+20)
   setMushroomProgress(id: number, ms: number): boolean;         // 0..1000 ms on a ready/collecting mushroom; 1000 completes
@@ -301,24 +354,35 @@ interface MushroomHuntDebugApi {
 ```
 
 - Live snapshot: `{ phase, round, totalRounds, phaseTimeLeftMs, resolvedSeason, leftHero, rightHero, sides,
-  scores, hp, maxHp, houses, mushrooms, players, lastPenalty, lastReason, input, constants, paused, ended }`.
+  scores, hp, maxHp, houses, mushrooms, players, lastPenalty, lastWhiff, lastReason, input, constants, paused,
+  ended }`.
   - `houses`: 8 × `{ number, col, row, x, y, doorX, doorY, opened, knockedBy, mushrooms: [{ id, color }] }`
     (`mushrooms` = spawned mushrooms of that house this round, ids + colors).
   - `mushrooms`: `[{ id, house, color, points, x, y, state: 'spawning' | 'ready' | 'collecting' | 'collected' |
     'gone', progressMs, collectorId }]` — kept for the whole round (collected/gone stay listed until the next
     round resets the list).
   - `players`: the two active players in side order `[{ id, side, tag, x, y, score, knockedHouse, knockCount,
-    attackPenalties, collectingId }]` (`knockCount` = knocks this round, `attackPenalties` = cumulative attacks
-    this match, `collectingId` = mushroom id currently being collected or null).
-  - `lastPenalty`: `{ hero, side, reason: 'wrong-phase' | 'already-knocked' | 'house-open' | 'no-door',
-    lostPoints, scoreBefore, round }` or null (latest penalty of the match, persists across rounds).
-  - `lastReason`: latest event text (knock, collect, attack wipe, round result) or `'4 rounds complete'`.
-  - `input`: `{ held, left, right }` side inputs; `constants`: the gameplay timings/points used by the scene.
+    attackPenalties, whiffs, collectingId }]` (`knockCount` = knocks this round; `attackPenalties` = cumulative
+    penalised swings that hit a mushroom this match; `whiffs` = cumulative harmless swings that hit nothing;
+    `collectingId` = mushroom id currently being collected or null).
+  - `lastPenalty`: `{ hero, side, hitIds: number[], lostPoints, scoreBefore, round }` or null — latest
+    mushroom-hit penalty of the match (persists across rounds; `hitIds` = every active mushroom the swing hit).
+  - `lastWhiff`: `{ hero, side, round }` or null — latest harmless swing.
+  - `lastReason`: latest event text (knock, collect, mushroom-hit wipe, whiff, round result) or
+    `'4 rounds complete'`.
+  - `input`: `{ held, left, right }` side inputs; `constants`: gameplay timings/points/`ATTACK_RADIUS` used by
+    the scene.
 - `knockHouse(n, byHero?)`: requires `knock` phase, integer house 1..8 still closed, `byHero` (default
-  `leftHero`) active and not yet knocked; calls the same `registerKnock()` as real keys (so the second knock
-  opens `collect` immediately). Position-independent.
-- `attack(hero)`: active hero → always applies the real penalty; reason is taken from `resolveAction` at the
-  hero's current spot when that is an attack, otherwise `'no-door'`.
+  `leftHero`) active and not yet knocked, and calls the same `registerKnock()` as real keys (so the second
+  knock opens `collect` immediately). Position-independent.
+- `attack(hero)`: runs the **same real action-key path** as pressing F / Num 0 at the hero's current spot —
+  it is no longer an unconditional penalty. Returns `{ outcome, penalty, hitIds }`:
+  - `{ outcome: 'knock', penalty: false, hitIds: [] }` when the hero is at a valid closed door in knock phase
+    (it opens the house like a real press);
+  - `{ outcome: 'attack', penalty: true, hitIds: [...] }` only when an active mushroom is within 60 px (score
+    wiped to 0, hit mushrooms' wait reset);
+  - `{ outcome: 'whiff', penalty: false, hitIds: [] }` otherwise (harmless swing, `whiffs += 1`).
+  To QA a hit: `placePlayer(hero, m.x, m.y + 20)` near a spawned mushroom first, then `attack(hero)`.
 - `collectMushroom(id, hero?)`: a `ready`/`collecting` mushroom is awarded through `completeCollect()` to
   `hero` (must be active) or, when omitted, its current collector or the nearest active hero; ends the round
   if nothing remains.
@@ -352,10 +416,10 @@ interface MushroomHuntDebugApi {
 
 ## Tests
 
-`npx vitest run src/games/mushroom-hunt` → **53 tests** in `rules.test.ts`; `npx vitest run
-src/engine/registry.test.ts` → **19 tests**. Full suite at handoff: **351 tests** — engine 59 (40
+`npx vitest run src/games/mushroom-hunt` → **57 tests** in `rules.test.ts`; `npx vitest run
+src/engine/registry.test.ts` → **19 tests**. Full suite at handoff: **355 tests** — engine 59 (40
 `config.test.ts` + 19 `registry.test.ts`), `platformer` 98, `little-houses` 50, `gold-mountain` 91,
-`mushroom-hunt` 53 (other game counts are owned by the parallel six-hero update).
+`mushroom-hunt` 57.
 
 Mushroom Hunt rule tests cover: 8-house grid (numbers/cells/variants, validation, doors, obstacles/spawns);
 collision (house blocking/sliding, bounds, nudge, 4-dir normalized speed, facing); seasons (fixed/random
@@ -363,14 +427,21 @@ uniformity, clamping, taglines); stash generation (counts 2–3, 60/40 boundarie
 guaranteed red+green, determinism across seeds, all-green/all-red forcing, reduced house counts); scoring
 (`+10`/`+20`, cumulative, immutable maps, malformed scores) and winner by points (draw, inactive heroes
 ignored); knock rules (`canKnockHouse` per phase/house/player, early end only when both knocked, timeout
-needs a knock, nearest-door tie-breaks, prompt only for a valid knock, every door is a safe knock, all four
-attack reasons, copy); phases/timers/HUD (pinned constants, HUD clock per phase, chips, intro title, 4-round
-progression, six-key HUD with 5/5 hearts, six roster identities); collection (1 s wait at ≥1000 ms, leave
-resets to 0, radius edge, nearest-first and one-at-a-time, P1 tie-break and closer-hero wins, two heroes
+needs a knock, nearest-door tie-breaks, prompt only for a valid knock, every door is a safe knock);
+**v2 attack/whiff rules** (`ATTACK_RADIUS = 60 >= COLLECT_RADIUS`, `isActiveMushroomState`, inclusive exact
+radius boundary + diagonal + ordering + custom radius + NaN in `mushroomsInAttackRange`; spawning/ready/
+collecting count, collected/gone ignored; empty-air whiff in knock phase away from doors / at an opened house /
+after knocking / during intro, collect, noKnock and roundEnd; knock precedence over any nearby mushroom;
+attack with hits when a mushroom is in reach in every non-knock context including second press near own
+spawned mushroom; multiple hits in one swing; hits read-only and never collect/pay; hit/whiff banner,
+floater, copy); phases/timers/HUD (pinned constants, HUD clock per phase, chips, intro title + 3 rule lines,
+4-round progression, six-key HUD with 5/5 hearts, six roster identities); collection (1 s wait at ≥1000 ms,
+leave resets to 0, radius edge, nearest-first and one-at-a-time, P1 tie-break and closer-hero wins, two heroes
 independently, sticky collector, takeover from 0 after reset, ignored states, immutability/zero/negative/NaN
 dt, custom radius/wait, progress + wait labels, end reasons all-collected vs timeout); spawn spots (2/3
 walkable in every garden, spread, avoid heroes, crowd fallback); input (10 unique codes, P1/P2 mappings,
-`P`/`Escape` unmapped, side/hint copy without thin arrows).
+`P`/`Escape` unmapped, side/hint copy without thin arrows). `registry.test.ts` was not modified (still
+passes: `usesRoundLength: false`, `usesDifficulty: false`, `usesSeason: true`, keyword checks).
 
 `registry.test.ts` (updated for the six-hero, four-game roster): registry basics; six-hero roster
 (`PLAYER_IDS`, `SIDE_OPTIONS`); every game exposes controls for all six heroes; app order
@@ -382,61 +453,72 @@ round length, trusted winner; **Mushroom Hunt** metadata (`usesRoundLength: fals
 lobby rows + hint, and results kickers (`ROUND COMPLETE · SPRING`, `ROUND COMPLETE · RANDOM SEASON`, while
 Gold Mountain keeps `HARD` and Little Houses keeps `NORMAL · SPRING`).
 
-## Browser QA summary
+## Browser QA summary (v2 follow-up: hit-only penalty + shared Brawl sprites)
 
-Dev server on own port `:5229` (`--bypass-lock`; other agents had dev servers on the shared workspace),
-production preview on `:4230`, headless Chromium `--enable-gpu --use-angle=gl`, scripts in
-`/tmp/opencode/mh_*.py`, screenshots `/tmp/opencode/mh-*.png` (main flow `mh-01`…`mh-25`, extra
-`mh-30`…`mh-38`, prod `mh-prod-*.png`, seasons `mh-knock-{spring,summer,autumn,winter}.png`).
+Dev server on own port `:5236` (`--bypass-lock`), production preview on `:4230`, headless Chromium
+`--enable-gpu --use-angle=gl`. Scripts `/tmp/opencode/mh2_{play,heroes,crops,prod}.py`; screenshots
+`/tmp/opencode/mh2-*.png` (`mh2-00-intro`, `mh2-02-mario-luigi-knock`, `mh2-03-r1-p1-knocked`,
+`mh2-04-r1-collect`, `mh2-05-paused`, `mh2-06-r1-penalty`, `mh2-07-whiff`, `mh2-08-r1-p2-progress`,
+`mh2-08b-r1-round-done`, `mh2-09-r2-p1-knocked5`, `mh2-10-r2-second-press-penalty`,
+`mh2-11-r2-opened-house-whiff`, `mh2-12-r2-collect`, `mh2-13-r3-debug-attack`, `mh2-14-r4-intro`,
+`mh2-15-r4-intro-whiff`, `mh2-16-r4-no-knocks`, `mh2-17-results`, `mh2-18-play-again-whiff`,
+`mh2-20-lobby-1280x720`, `mh2-hero-{mario-luigi,peach-daisy,bowser-waluigi,waluigi-bowser}`,
+`mh2-walk-mario-luigi`, `mh2-zoom-<hero>`, `mh2-compare-<hero>` (MH left, Brawl right),
+`mh2-brawl-<pair>`, `mh2-prod-*`).
 
-- `npm run typecheck` clean; `npm test` 351/351; `npm run build` OK (only the known Phaser chunk-size
-  warning); grep for all debug hook names in `dist/assets/*.js` → no matches.
-- **Lobby (1280×720 and 1400×900):** four game cards with Mushroom Hunt fourth and selected; ROUND LENGTH and
-  DIFFICULTY hidden, SEASON visible; six hero radios per side; all six selectable, right-side pick auto-swaps;
-  controls cards `W A S D Move` / `F Knock` and `← ↑ ↓ → Move` / `Num 0 Knock`; hint
-  `P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.`; at 1280×720 no page
-  scroll (document height 720, controls panel visible, START inside its panel).
-- **Seasons:** spring / summer / autumn / winter all boot (fixed or `random`, which resolved spring/summer/
-  autumn/winter across runs) with distinct palettes and animated weather; intro-banner and knock screenshots
-  captured for all four.
-- **Real-key round 1 (Bowser P1 + Waluigi P2, spring):** P1 moved with A/D/W/S to door 1 (x≈186, y≈191),
-  prompt `F: KNOCK!` appeared; real `F` opened house 1 with 2–3 mushrooms (`spawning`→`ready`), P1
-  `knockedHouse = 1`, no penalty, phase stayed `knock`; P2 walked with arrows to door 4, `Num 0` → both
-  knocked → `collect` at `00:20` immediately with both houses opened and 4–6 mushrooms. P1 stepped into range
-  → ring + bar + countdown reached 333–583 ms, stepped out → `ready`, progress 0, score 0; returned, waited
-  the full second for real → collected `+20` red / `+10` green, HUD updated. P2 likewise waited for real
-  (green `+10`, red `+20`), both colors verified. Real `F` in collect → P1 score 20/30 → **0**, red flash +
-  swat + banner + `-20 PTS!` floater + sad SFX, P2 score untouched and P2 kept collecting; a second test
-  showed P1's half-finished collect still completing for P2 while P1 was wiped.
-- **Round flow:** collecting every mushroom → `ROUND 1 DONE!` beat (HUD `00:00`, scores in banner) → round 2
-  intro → knock with houses closed, no mushrooms, players back at plaza spawns, scores + penalty counts kept;
-  round 2: P1 walked around house 5, valid `F` knock (no penalty), second `F` at the now-open house → attack
-  `already-knocked`, score 20 → 0; P2 at the same opened house `Num 0` → attack `house-open`, score 50 → 0,
-  phase stayed `knock`; P2 walked to closed house 6, `Num 0` → valid knock → `collect` early; collect timeout
-  → all remaining mushrooms `gone`, 0 points, `ROUND 2 DONE!`; round 3 zero knocks → `NO KNOCKS!` beat, no
-  mushrooms/houses/scores, round consumed; round 4 debug knocks houses 2 & 3 → collect, `setMushroomProgress(450)`
-  + real wait finished the collect, remaining via `collectMushroom` → all collected → `ROUND 4 DONE!` →
-  results `WINNER: WALUIGI`, `ROUND COMPLETE · SPRING`, `4 rounds complete`, 5/5 hearts, winner crown.
-  A full zero-knock match (Season autumn, Peach + Daisy) finished `DRAW!` with `ROUND COMPLETE · AUTUMN` and
-  `4 rounds complete`.
-- **Lobby/registration extras:** Play Again restarted at round 1 / 0–0 / plaza spawns / no penalties and real
-  keys moved the hero again; Change Settings returned to the lobby with Mushroom Hunt + season + heroes +
-  side keys preserved; switching games restored fieldsets (platformer all visible, Little Houses
-  `d=true,f=false,s=false`, Gold Mountain `d=true,f=false,s=true`, Mushroom Hunt `d=true,f=true,s=false`).
-- **Pause / blur:** `P` during a collect at 350 ms froze the phase clock (17900 ms unchanged), `progressMs`
-  (350), weather/FX (two mount screenshots 0.7 s apart byte-identical) with the pause overlay shown; resume
-  continued progress to 517 ms → 1000 ms → collected (`+20`). Synthetic window `blur` auto-paused the same
-  way (progress 517 ms frozen, overlay visible) and resumed to collection.
-- **Other games smoke (dev and prod):** Block Bros. Brawl (Mario + Bowser), Little Houses (Bowser + Waluigi)
-  and Gold Mountain (Waluigi + Daisy) all booted from the four-game lobby with six-hero controls and no
-  console errors/warnings.
-- **Production preview (:4230):** all five debug hooks `undefined` in lobby and during play; four games in
-  the lobby; real-key Mushroom Hunt run: intro → knock `00:09` → P1 knock at house 1 → P2 knock at house 4 →
-  `00:20` collect → P1 swept the garden and collected a real `+10` (HUD `10` → `00:16`) → real `F` wiped to
-  `0`; screenshots `mh-prod-*.png`; platformer / Little Houses / Gold Mountain also started in prod; 0 console
-  errors/warnings, 0 failed requests, 0 HTTP ≥ 400 responses. (One earlier dev run logged transient
-  `requestfailed` entries for Vite module URLs while parallel agents were editing those files; a clean run
-  had none.)
+- `npm run typecheck` clean; `npx vitest run src/games/mushroom-hunt` **57/57**; `npm test` **355/355**;
+  `npm run build` OK (only the known Phaser chunk-size warning); grep for `__mushroomHuntDebug` /
+  `__minigameDebug` in `dist/assets/*.js` → no matches.
+- **Lobby (1280×720):** Mushroom Hunt selected; ROUND LENGTH + DIFFICULTY hidden, SEASON visible; tagline
+  `Knock on doors, collect mushrooms — attack a mushroom and your points drop to 0!`; description explains
+  green +10 / red +20, the 1 s wait, hitting a mushroom = attack = score 0, empty-air swings = harmless whiff,
+  4 rounds, seasons; six hero radios per side (Mario, Luigi, Peach, Daisy, Bowser, Waluigi); controls cards
+  `W A S D Move` / `F Knock` and `← ↑ ↓ → Move` / `Num 0 Knock` + hint; fit verified: document height 720 =
+  viewport, lobby column bottom 679, controls panel bottom 644, START bottom 361, description 141 px tall.
+- **Shared sprites (dev):** network requests at match boot include `/sprites/mario.png` and
+  `/sprites/luigi.png` (no other `/sprites/` files). Rendered every roster: Mario + Luigi (spring), Peach +
+  Daisy (summer), Bowser + Waluigi (autumn) and swapped Waluigi + Bowser (winter); real-key walking flipped
+  facing (after holding A, Mario at x = 543 facing left; after ArrowRight, Luigi at x = 737 facing right).
+  Zoom crops (`mh2-zoom-<hero>.png`) and six side-by-side strips against Block Bros. Brawl
+  (`mh2-compare-{mario,luigi,peach,daisy,bowser,waluigi}.png`, same hero scaled to the same pixel height)
+  show identical art: photo M/Luigi cutouts and the same Peach/Daisy/Bowser/Waluigi voxel pixels.
+- **Round 1, real keys (spring, Mario P1 / Luigi P2):** F at closed door 1 → valid knock (house 1 opens, 2
+  mushrooms spawn, `attackPenalties 0`, `whiffs 0`), Num 0 at closed door 4 → both knocked → collect
+  immediately (`00:20`). P1 collected a real green `+10` (waited 1 s); P2 collected a real green `+10`.
+  Paused mid-wait with `P`: clock and `progressMs` frozen, mushroom list identical across 0.65 s, overlay
+  shown; resumed. P1 stood on an active mushroom (collecting 433 ms) and pressed F → **attack penalty**:
+  score 10 → 0, `lastPenalty { hero: mario, hitIds: [mushroom], lostPoints: 10, scoreBefore: 10, round: 1 }`,
+  `attackPenalties 1`, `whiffs 0`, the hit mushroom reset to `ready` (progress 0), P2 score untouched, red
+  swat arc + red flash + `NO ATTACKING! / POINTS WIPED! MARIO · HIT A MUSHROOM!` banner + `-10 PTS!` floater;
+  stepping away at once left P1 at 0 (no points from the hit). P1 walked to the open road (no active
+  mushroom within 110 px) and pressed F → **harmless whiff**: `whiffs 1`, `attackPenalties` stays 1, scores
+  unchanged, `lastWhiff { hero: mario, side: left, round: 1 }`, `lastPenalty` unchanged, `lastReason`
+  `Mario swung at nothing — harmless whiff!`, pale `WHIFF!` floater + pale arc, no banner/red flash. Round
+  finished 10–30 after debug-collecting the rest.
+- **Round 2:** at knock, P1 F and P2 Num 0 on the empty plaza → both harmless whiffs (`whiffs` 2 / 1, scores
+  10–30 and penalties unchanged). P1 walked around to house 5, real F → valid knock (no penalty), walked to
+  its own spawned mushroom and pressed F again → **attack penalty** (`hitIds` `[that mushroom]`, score
+  10 → 0, `attackPenalties 2`, P2 50 untouched, phase stays `knock`, hit mushroom `ready` again). House-5
+  mushrooms were then collected (P2 80) while the house stayed open; P2 walked to that **opened house door
+  with no active mushrooms nearby** and pressed Num 0 → **whiff** (`whiffs 2`, `attackPenalties 0`, score 80
+  unchanged). P2 walked to closed house 6, Num 0 → valid knock → collect early; `forceRoundEnd` → remaining
+  mushrooms `gone` for 0 pts.
+- **Round 3 (debug helpers):** `attack('mario')` on the plaza → `{ outcome: 'whiff', penalty: false,
+  hitIds: [] }` (`whiffs 3`). `knockHouse(2,'mario')` + `knockHouse(3,'luigi')` → collect; `placePlayer`
+  next to a house-2 mushroom then `attack('mario')` → `{ outcome: 'attack', penalty: true, hitIds: [m1, m2] }`
+  (two mushrooms in range = one penalty, `lostPoints 0`), `attackPenalties 3`; rest collected via debug →
+  Mario 10, Luigi 150.
+- **Round 4 / zero knocks / results:** during the intro real F + Num 0 → both harmless whiffs (scores
+  10–150 unchanged, no new penalty); during knock F on the plaza → whiff (`whiffs 5`); zero knocks →
+  `NO KNOCKS!` (no mushrooms/houses) → results `WINNER: LUIGI`, `ROUND COMPLETE · SPRING`,
+  `4 rounds complete`, both 5/5 hearts; hook absent on results. **Play Again:** fresh round 1, 0–0, all
+  penalties/whiffs/`lastPenalty`/`lastWhiff` reset; real F on the plaza → `whiffs 1`, no penalty.
+- **Production preview (:4230):** all five debug hooks `undefined` in lobby and play; four-game lobby;
+  winter Mario + Luigi run: `mario.png` + `luigi.png` requested, plaza F whiff, real knocks at doors 1 and 4
+  → `00:20` collect, real collect `+10` (HUD `10`), then real F next to a mushroom → HUD `0`; 0 console
+  errors/warnings, 0 failed requests, 0 HTTP ≥ 400. (`mh2-prod-knock/whiff/knocked/collect/after-f.png`.)
+- **Other games:** unchanged by this follow-up (no platformer/engine/registry edits); full `npm test`
+  (including the 19 registry tests and the other three games' suites) and `npm run build` stay green.
 
 ## Deviations, shortcuts & known limitations
 
@@ -444,26 +526,46 @@ production preview on `:4230`, headless Chromium `--enable-gpu --use-angle=gl`, 
   the lower lane, so reaching a bottom-row door means walking around the house through its 56 px side strips.
   Decorative fences/hedges/flower beds/planters have no collision (`OBSTACLES` = 8 house bodies only) so kids
   cannot snag on scenery; the direct lanes from the plaza to houses 2 and 3 are kept clear.
-- **Houses are per-round:** unlike Little Houses (permanently cleared across rounds), every Mushroom Hunt
-  round closes and restocks all 8 houses. Each house can be knocked once per round by one hero: it opens
-  immediately on the first knock, so a second hero pressing the action key at that door gets an `house-open`
-  attack instead of a knock (the hero who opened it gets `already-knocked`).
+- **Houses are per-round:** every round closes and restocks all 8 houses. Each house can be knocked once per
+  round by one hero: it opens immediately on the first knock, so the other hero pressing the action key at
+  that door only gets a knock if it is still closed; otherwise it is a swing (whiff away from mushrooms, or a
+  penalised hit if an active mushroom is within 60 px).
+- **Hit-only attack penalty (v2):** the swing penalises ONLY when an active mushroom (`spawning`, `ready` or
+  `collecting`) is within `ATTACK_RADIUS = 60` px centre-to-centre of the hero at press time. Every other
+  press is a harmless whiff. Knock at a valid closed door always wins even if a mushroom is also in reach
+  (houses are 300 px apart and spawn spots sit in their own garden, so this is effectively unreachable in
+  normal play, but the rule is explicit and tested). A hit never collects/removes a mushroom and never pays
+  points; it resets any wait in progress on the hit mushroom(s) to 0 so the same swing can never be followed
+  by the old 1 s wait completing. A hit while the hero already has 0 points still counts as a penalty
+  (`attackPenalties += 1`, `lostPoints 0`, banner + `0 PTS!` floater). One swing hitting two mushrooms is one
+  penalty listing both `hitIds`.
 - **Mushrooms pop in 320 ms** (`spawning`) before they are collectable; collecting is blocked until `ready`.
-  Collecting ends as soon as nothing is left (`spawning` counts until it becomes ready/gone).
+  Spawning mushrooms are already hittable (they are active). Collecting ends as soon as nothing is left
+  (`spawning` counts until it becomes ready/gone).
 - **Sticky collection:** a hero who started collecting keeps the mushroom while in range even if the other hero
   is closer; a hero leaving range resets that mushroom to 0 so anyone in range can restart it.
-- **Attack key is edge-triggered** (auto-repeat ignored); debug `attack(hero)` always applies a penalty even
-  when the hero stands at a valid knock door (QA convenience), while real keys use `resolveAction`.
-- **`lastPenalty` / `attackPenalties` persist for the match**; `knockCount` (per round) and `knockedHouse`
-  reset each round. After results the engine destroys the instance, so debug snapshots are unavailable until
-  Play Again.
-- **Prompt/nameplate overlap:** standing right at a door puts a hero's nameplate near the roof number badge; the
-  right player's plate lifts 22 px when both heroes are within 84 px horizontally / 44 px vertically. Prompts
-  drop below the door when they would overlap a top chip.
-- **No external assets / no audio files:** everything is procedural canvas + WebAudio synth; SFX could not be
-  listened to in headless QA (all calls are try/catch-guarded and ran without console errors). Boot-failure
-  card was not force-triggered in a browser (same verified pattern as the other games).
+- **Shared hero sprites:** Mario/Luigi are the photo PNGs from `public/sprites/` (`/sprites/mario.png`,
+  `/sprites/luigi.png`), Peach/Daisy/Bowser/Waluigi are generated with the platformer's `drawHeroArt`; MH
+  keeps no hero art of its own (old grids/palettes/`drawMatrix` removed). All six display 92 px tall
+  (`HERO_DRAW_H`), so Luigi is slightly narrower than Mario/voxel heroes because of the photo aspect ratio.
+  Movement/hit boxes are unchanged (`PLAYER_RADIUS = 15` at the feet; sprites are visual only), so the wider
+  sprites can visually overlap a house wall by a few pixels when hugging it from the side. If the platformer
+  ever changes `hero-art.ts` or the PNGs, Mushroom Hunt follows automatically.
+- **Attack key is edge-triggered** (auto-repeat ignored). Debug `attack(hero)` now runs the same real
+  action-key path (knock / hit-penalty / whiff) and returns `{ outcome, penalty, hitIds } | null`; it no
+  longer forces a penalty at a door — QA places the hero near a mushroom with `placePlayer` first.
+- **`lastPenalty`, `lastWhiff`, `attackPenalties`, `whiffs` persist for the match**; `knockCount` and
+  `knockedHouse` reset each round. After results the engine destroys the instance, so debug snapshots are
+  unavailable until Play Again.
+- **Prompt/nameplate overlap:** standing right at a door puts a hero's nameplate near the roof number badge
+  (and the `OPEN!` sign can sit over the plate of a hero at an opened house); the right player's plate lifts
+  22 px when both heroes are within 84 px horizontally / 44 px vertically. Prompts drop below the door when
+  they would overlap a top chip; `WHIFF!`, penalty and `+10`/`+20` floaters spawn above the nameplate and
+  render at depth 2080 (above the 2050 roof badges and `OPEN!` signs, below the 2100 chips and 2200 banners), so
+  they stay legible at opened-house doors (whiff, hit penalty and collection alike).
+- **SFX not audibly checked** (all calls are try/catch-guarded and ran without console errors); the
+  boot-failure card was not force-triggered in a browser (same verified pattern as the other games).
 - **P2 needs a numpad** for `Numpad0` (same as Brawl and Little Houses). `P`/`Esc` are engine-only.
-- **Docs untouched by this task:** README, AGENTS.md, ENGINE_CONTRACT.md, PLATFORMER.md and the other game
-  docs were left for the docs sync; this file keeps the original request bullets at the top and appends the
-  implementation notes below. `dist/` was rebuilt for the production preview check.
+- **Docs untouched by this task:** README, AGENTS.md, ENGINE_CONTRACT.md, PLATFORMER.md, registry and the
+  other game docs were left for the docs sync; this file keeps the original request bullets at the top and
+  the implementation notes below. `dist/` was rebuilt for the production preview check.
