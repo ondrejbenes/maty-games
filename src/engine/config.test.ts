@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CONFIG,
+  DEFAULT_ROUND_LENGTH_OPTIONS,
   DIFFICULTY_OPTIONS,
   DURATION_OPTIONS,
   PLAYERS,
@@ -18,6 +19,7 @@ import {
   gameUsesSeason,
   getActiveHeroes,
   getControlRows,
+  getDurationOptions,
   getGameSideKeys,
   getHeroForSide,
   getSeasonLabel,
@@ -32,6 +34,7 @@ import {
   isSeasonSetting,
   isValidRoster,
   pickHero,
+  resolveDurationForGame,
 } from './config';
 import { getWinner, makeResult, sanitizeResult } from './result';
 import type { HeroControls, HpMap, MinigameDefinition, PlayerId, Scores } from './types';
@@ -47,8 +50,16 @@ const hps = (value: number): HpMap => ({
 });
 
 describe('match config options', () => {
-  it('offers exactly 1, 2 and 5 minute rounds with 2 minutes as default', () => {
-    expect(DURATION_OPTIONS.map((option) => option.value)).toEqual([60, 120, 300]);
+  it('offers 1, 2, 4 and 5 minute rounds master options with 2 minutes as default', () => {
+    expect(DURATION_OPTIONS.map((option) => option.value)).toEqual([60, 120, 240, 300]);
+    expect(DURATION_OPTIONS.map((option) => option.label)).toEqual(['1 MIN', '2 MIN', '4 MIN', '5 MIN']);
+    expect(DURATION_OPTIONS.map((option) => option.hint)).toEqual([
+      'Quick round',
+      'Standard round',
+      'Longer hunt',
+      'Long round',
+    ]);
+    expect(DEFAULT_ROUND_LENGTH_OPTIONS).toEqual([60, 120, 300]);
     expect(DEFAULT_CONFIG).toEqual({
       durationSec: 120,
       difficulty: 'normal',
@@ -157,12 +168,58 @@ describe('match config options', () => {
   it('validates durations strictly', () => {
     expect(isDurationSec(60)).toBe(true);
     expect(isDurationSec(120)).toBe(true);
+    expect(isDurationSec(240)).toBe(true);
     expect(isDurationSec(300)).toBe(true);
     expect(isDurationSec('60')).toBe(false);
     expect(isDurationSec(30)).toBe(false);
     expect(isDurationSec(0)).toBe(false);
     expect(isDurationSec(null)).toBe(false);
     expect(isDurationSec(Number.NaN)).toBe(false);
+  });
+
+  it('builds per-game duration options respecting order, de-duping and ignoring invalid entries', () => {
+    const defaults = getDurationOptions();
+    expect(defaults.map((option) => option.value)).toEqual([60, 120, 300]);
+    expect(defaults.map((option) => option.label)).toEqual(['1 MIN', '2 MIN', '5 MIN']);
+    expect(getDurationOptions(null).map((option) => option.value)).toEqual([60, 120, 300]);
+    expect(getDurationOptions({}).map((option) => option.value)).toEqual([60, 120, 300]);
+    const ghostHunt = getDurationOptions({ roundLengthOptions: [60, 120, 240] });
+    expect(ghostHunt).toEqual([
+      { value: 60, label: '1 MIN', hint: 'Quick round' },
+      { value: 120, label: '2 MIN', hint: 'Standard round' },
+      { value: 240, label: '4 MIN', hint: 'Longer hunt' },
+    ]);
+    // Order is preserved, duplicates collapse, invalid values are ignored.
+    expect(
+      getDurationOptions({ roundLengthOptions: [240, 60, 240, 300, 999 as unknown as 60, 120] }).map((option) => option.value),
+    ).toEqual([240, 60, 300, 120]);
+    // Invalid-only or empty override falls back to the default 1/2/5 set.
+    expect(getDurationOptions({ roundLengthOptions: [] }).map((option) => option.value)).toEqual([60, 120, 300]);
+    expect(
+      getDurationOptions({ roundLengthOptions: [45 as unknown as 60, -1 as unknown as 60] }).map((option) => option.value),
+    ).toEqual([60, 120, 300]);
+    // Returned entries are fresh objects; mutating them never affects DURATION_OPTIONS.
+    ghostHunt[0].label = 'MUTATED';
+    expect(DURATION_OPTIONS[0].label).toBe('1 MIN');
+  });
+
+  it('resolves a lobby duration for a game, preferring 120 when the current value is unsupported', () => {
+    const ghostHunt = { roundLengthOptions: [60, 120, 240] as const };
+    expect(resolveDurationForGame(300, ghostHunt)).toBe(120);
+    expect(resolveDurationForGame(240, ghostHunt)).toBe(240);
+    expect(resolveDurationForGame(60, ghostHunt)).toBe(60);
+    expect(resolveDurationForGame(120, ghostHunt)).toBe(120);
+    // Default games keep 1/2/5 and reject 240 back to the 2 minute default.
+    expect(resolveDurationForGame(60)).toBe(60);
+    expect(resolveDurationForGame(300)).toBe(300);
+    expect(resolveDurationForGame(120, null)).toBe(120);
+    expect(resolveDurationForGame(240)).toBe(120);
+    expect(resolveDurationForGame(240, null)).toBe(120);
+    // Invalid current values fall back to 120 if allowed, else the game's first allowed option.
+    expect(resolveDurationForGame(999 as unknown as 60, ghostHunt)).toBe(120);
+    expect(resolveDurationForGame(240, { roundLengthOptions: [60, 300] })).toBe(60);
+    expect(resolveDurationForGame(300, { roundLengthOptions: [240] })).toBe(240);
+    expect(resolveDurationForGame(999 as unknown as 60, { roundLengthOptions: [300] })).toBe(300);
   });
 
   it('validates difficulties strictly', () => {
@@ -339,6 +396,10 @@ describe('per-game side keys, controls rows, hint and kicker', () => {
   it('builds the results kicker and omits duration only when the game opts out', () => {
     expect(buildResultsKicker(120, 'normal', 'spring', true)).toBe('ROUND COMPLETE · 2 MIN · NORMAL · SPRING');
     expect(buildResultsKicker(120, 'normal', 'random')).toBe('ROUND COMPLETE · 2 MIN · NORMAL · RANDOM SEASON');
+    expect(buildResultsKicker(240, 'normal', 'spring', true)).toBe('ROUND COMPLETE · 4 MIN · NORMAL · SPRING');
+    expect(buildResultsKicker(240, 'hard', 'winter', true)).toBe('ROUND COMPLETE · 4 MIN · HARD · WINTER');
+    expect(buildResultsKicker(240, 'normal', 'random', true, true, true)).toBe('ROUND COMPLETE · 4 MIN · NORMAL · RANDOM SEASON');
+    expect(buildResultsKicker(240, 'normal', 'spring', false)).toBe('ROUND COMPLETE · NORMAL · SPRING');
     expect(buildResultsKicker(300, 'hard', 'winter', true)).toBe('ROUND COMPLETE · 5 MIN · HARD · WINTER');
     expect(buildResultsKicker(300, 'hard', 'winter', false)).toBe('ROUND COMPLETE · HARD · WINTER');
     expect(buildResultsKicker(60, 'easy', 'random', false)).toBe('ROUND COMPLETE · EASY · RANDOM SEASON');

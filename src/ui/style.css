@@ -1387,12 +1387,12 @@ button {
   }
 
   .game-list {
-    gap: 4px;
+    gap: 2px;
   }
 
   .game-option-body {
-    gap: 2px;
-    padding: 5px 10px 5px 40px;
+    gap: 1px;
+    padding: 4px 10px 4px 40px;
   }
 
   .game-option-body::before {
@@ -1408,12 +1408,12 @@ button {
   }
 
   .game-option-tagline {
-    font-size: 13px;
-    line-height: 1.28;
+    font-size: 12px;
+    line-height: 1.15;
   }
 
   .game-info {
-    margin-top: 3px;
+    margin-top: 2px;
   }
 
   .game-title {
@@ -1423,8 +1423,8 @@ button {
   }
 
   .game-desc {
-    font-size: 12.5px;
-    line-height: 1.25;
+    font-size: 12px;
+    line-height: 1.2;
   }
 
   .control-card {

@@ -26,8 +26,12 @@ export const PLAYERS: Record<PlayerId, { name: string; color: string }> = {
 export const DURATION_OPTIONS: readonly { value: DurationSec; label: string; hint: string }[] = [
   { value: 60, label: '1 MIN', hint: 'Quick round' },
   { value: 120, label: '2 MIN', hint: 'Standard round' },
+  { value: 240, label: '4 MIN', hint: 'Longer hunt' },
   { value: 300, label: '5 MIN', hint: 'Long round' },
 ];
+
+/** Round lengths offered when a game does not declare `roundLengthOptions`. */
+export const DEFAULT_ROUND_LENGTH_OPTIONS: readonly DurationSec[] = [60, 120, 300];
 
 export const DIFFICULTY_OPTIONS: readonly { value: Difficulty; label: string; hint: string }[] = [
   { value: 'easy', label: 'EASY', hint: 'Lighter enemy HP' },
@@ -113,6 +117,38 @@ export function gameUsesSeason(game?: Pick<MinigameDefinition, 'usesSeason'> | n
 /** Default true; a game opting out of difficulty gets the lobby field and kicker difficulty hidden. */
 export function gameUsesDifficulty(game?: Pick<MinigameDefinition, 'usesDifficulty'> | null): boolean {
   return game?.usesDifficulty !== false;
+}
+
+/** Lobby ROUND LENGTH options for the selected game; respects order, de-dupes and ignores invalid values. */
+export function getDurationOptions(
+  game?: Pick<MinigameDefinition, 'roundLengthOptions'> | null,
+): { value: DurationSec; label: string; hint: string }[] {
+  const requested = game?.roundLengthOptions ?? DEFAULT_ROUND_LENGTH_OPTIONS;
+  const seen = new Set<DurationSec>();
+  const picked: { value: DurationSec; label: string; hint: string }[] = [];
+  for (const value of requested) {
+    if (!isDurationSec(value) || seen.has(value)) continue;
+    seen.add(value);
+    const option = DURATION_OPTIONS.find((entry) => entry.value === value);
+    if (option) picked.push({ value: option.value, label: option.label, hint: option.hint });
+  }
+  if (picked.length > 0) return picked;
+  return DURATION_OPTIONS.filter((option) => DEFAULT_ROUND_LENGTH_OPTIONS.includes(option.value)).map((option) => ({
+    value: option.value,
+    label: option.label,
+    hint: option.hint,
+  }));
+}
+
+/** Keeps the current duration if the game allows it; else prefers 120, then the game's first option. */
+export function resolveDurationForGame(
+  current: DurationSec,
+  game?: Pick<MinigameDefinition, 'roundLengthOptions'> | null,
+): DurationSec {
+  const allowed = getDurationOptions(game).map((option) => option.value);
+  if (allowed.includes(current)) return current;
+  if (allowed.includes(120)) return 120;
+  return allowed[0] ?? 120;
 }
 
 /** Lobby difficulty options for the selected game, with per-game hint overrides applied over DIFFICULTY_OPTIONS. */

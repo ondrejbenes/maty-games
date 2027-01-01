@@ -1,6 +1,5 @@
 import {
   DEFAULT_CONFIG,
-  DURATION_OPTIONS,
   PLAYERS,
   SEASON_OPTIONS,
   SIDE_OPTIONS,
@@ -12,6 +11,7 @@ import {
   gameUsesRoundLength,
   gameUsesSeason,
   getControlRows,
+  getDurationOptions,
   getGameSideKeys,
   getHeroForSide,
   isDifficulty,
@@ -20,11 +20,13 @@ import {
   isRightHero,
   isSeasonSetting,
   pickHero,
+  resolveDurationForGame,
 } from './config';
 import { sanitizeResult } from './result';
 import type { MinigameRegistry } from './registry';
 import type {
   ControlSide,
+  DurationSec,
   EnginePhase,
   HeroControls,
   HudState,
@@ -246,6 +248,8 @@ export class MinigameEngine {
   private phase: EnginePhase = 'lobby';
   private config: MatchConfig = { ...DEFAULT_CONFIG };
   private selectedGameId: string;
+  /** Last allowed ROUND LENGTH per game id, so switching games and back restores it. */
+  private readonly savedDurations = new Map<string, DurationSec>();
 
   private matchToken = 0;
   private instance: MinigameInstance | null = null;
@@ -420,11 +424,6 @@ export class MinigameEngine {
       this.gameList.append(label);
     }
 
-    const durations = this.q('[data-durations]');
-    for (const option of DURATION_OPTIONS) {
-      durations.append(this.buildOption('mg-duration', String(option.value), option.label, option.hint, option.value === this.config.durationSec));
-    }
-
     const seasons = this.q('[data-seasons]');
     for (const option of SEASON_OPTIONS) {
       seasons.append(this.buildOption('mg-season', option.value, option.label, option.hint, option.value === this.config.season));
@@ -481,6 +480,14 @@ export class MinigameEngine {
     this.durationGroup.hidden = !gameUsesRoundLength(game);
     this.difficultyGroup.hidden = !gameUsesDifficulty(game);
     this.seasonGroup.hidden = !gameUsesSeason(game);
+
+    const durations = this.q('[data-durations]');
+    durations.replaceChildren();
+    for (const option of getDurationOptions(game)) {
+      durations.append(
+        this.buildOption('mg-duration', String(option.value), option.label, option.hint, option.value === this.config.durationSec),
+      );
+    }
 
     const difficulties = this.q('[data-difficulties]');
     difficulties.replaceChildren();
@@ -573,13 +580,13 @@ export class MinigameEngine {
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return;
     if (target.name === 'mg-game') {
-      if (this.registry.has(target.value)) {
-        this.selectedGameId = target.value;
-        this.renderSelectedGame();
-      }
+      if (this.registry.has(target.value)) this.selectGame(target.value);
     } else if (target.name === 'mg-duration') {
       const value = Number(target.value);
-      if (isDurationSec(value)) this.config = { ...this.config, durationSec: value };
+      if (isDurationSec(value) && this.durationAllowedFor(this.selectedGameId, value)) {
+        this.config = { ...this.config, durationSec: value };
+        this.savedDurations.set(this.selectedGameId, value);
+      }
     } else if (target.name === 'mg-difficulty') {
       if (isDifficulty(target.value)) this.config = { ...this.config, difficulty: target.value };
     } else if (target.name === 'mg-season') {
@@ -590,6 +597,24 @@ export class MinigameEngine {
       if (isRightHero(target.value)) this.applyHeroPick('right', target.value);
     }
   };
+
+  private durationAllowedFor(gameId: string, duration: DurationSec): boolean {
+    return getDurationOptions(this.registry.get(gameId)).some((option) => option.value === duration);
+  }
+
+  private selectGame(nextId: string): void {
+    if (this.durationAllowedFor(this.selectedGameId, this.config.durationSec)) {
+      this.savedDurations.set(this.selectedGameId, this.config.durationSec);
+    }
+    this.selectedGameId = nextId;
+    const saved = this.savedDurations.get(nextId);
+    const durationSec =
+      saved !== undefined && this.durationAllowedFor(nextId, saved)
+        ? saved
+        : resolveDurationForGame(this.config.durationSec, this.registry.get(nextId));
+    this.config = { ...this.config, durationSec };
+    this.renderSelectedGame();
+  }
 
   private applyHeroPick(side: ControlSide, hero: PlayerId): void {
     const next = pickHero(this.config, side, hero);

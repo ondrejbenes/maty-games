@@ -7,8 +7,8 @@ export type PlayerId = 'mario' | 'luigi' | 'peach' | 'daisy' | 'bowser' | 'walui
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
-/** Round lengths the lobby offers, in seconds. */
-export type DurationSec = 60 | 120 | 300;
+/** Round lengths a game may offer in the lobby, in seconds: 1, 2, 4 or 5 minutes. */
+export type DurationSec = 60 | 120 | 240 | 300;
 
 export type Winner = PlayerId | 'draw';
 
@@ -111,6 +111,11 @@ export interface MinigameDefinition {
   controls: Record<PlayerId, HeroControls>;
   /** Default true. When false the lobby hides ROUND LENGTH and the results kicker omits the duration. */
   usesRoundLength?: boolean;
+  /**
+   * Allowed ROUND LENGTH values for this game, in lobby display order. Missing/empty falls back to
+   * `[60, 120, 300]`; entries that are not valid `DurationSec` values are ignored and duplicates collapse.
+   */
+  roundLengthOptions?: readonly DurationSec[];
   /** Default true. When false the lobby hides SEASON and the results kicker omits the season. */
   usesSeason?: boolean;
   /** Default true. When false the lobby hides DIFFICULTY and the results kicker omits the difficulty. */
