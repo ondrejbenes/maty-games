@@ -3,6 +3,7 @@ import { platformerGame } from '../games/platformer';
 import { littleHousesGame } from '../games/little-houses';
 import { goldMountainGame } from '../games/gold-mountain';
 import { mushroomHuntGame } from '../games/mushroom-hunt';
+import { ghostHuntGame } from '../games/ghost-hunt';
 
 /**
  * Registry of playable games. Adding a minigame:
@@ -41,3 +42,4 @@ registry.register(platformerGame);
 registry.register(littleHousesGame);
 registry.register(goldMountainGame);
 registry.register(mushroomHuntGame);
+registry.register(ghostHuntGame);

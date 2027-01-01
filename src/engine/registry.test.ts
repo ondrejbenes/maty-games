@@ -9,9 +9,11 @@ import {
   buildResultsKicker,
   gameUsesDifficulty,
   getControlRows,
+  getDurationOptions,
   getGameSideKeys,
   gameUsesRoundLength,
   gameUsesSeason,
+  resolveDurationForGame,
 } from './config';
 import type { HeroControls, MinigameDefinition, PlayerId } from './types';
 
@@ -82,11 +84,11 @@ describe('six-hero roster', () => {
 });
 
 describe('app registry', () => {
-  it('registers platformer first (default), little-houses second, gold-mountain third and mushroom-hunt fourth, with unique ids', () => {
+  it('registers platformer first (default), little-houses second, gold-mountain third, mushroom-hunt fourth and ghost-hunt fifth, with unique ids', () => {
     const list = registry.list();
-    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt']);
+    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']);
     expect(new Set(list.map((game) => game.id)).size).toBe(list.length);
-    for (const id of ['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt']) expect(registry.has(id)).toBe(true);
+    for (const id of ['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']) expect(registry.has(id)).toBe(true);
     for (const game of list) {
       expect(game.title.length).toBeGreaterThan(0);
       expect(game.tagline.length).toBeGreaterThan(0);
@@ -359,5 +361,98 @@ describe('app registry', () => {
     expect(buildResultsKicker(120, 'normal', 'spring', gameUsesRoundLength(lh), gameUsesSeason(lh), gameUsesDifficulty(lh))).toBe(
       'ROUND COMPLETE · NORMAL · SPRING',
     );
+  });
+
+  it('registers Ghost Hunt fifth with kid-friendly metadata: round length 1/2/4 min, difficulty on, seasons hidden, score winner', () => {
+    const game = registry.get('ghost-hunt');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.title).toBe('Ghost Hunt');
+    expect(game.usesRoundLength).toBe(true);
+    expect(gameUsesRoundLength(game)).toBe(true);
+    expect(game.roundLengthOptions).toEqual([60, 120, 240]);
+    expect(game.usesDifficulty).toBe(true);
+    expect(gameUsesDifficulty(game)).toBe(true);
+    expect(game.usesSeason).toBe(false);
+    expect(gameUsesSeason(game)).toBe(false);
+    expect(game.trustWinner).toBeUndefined();
+    const tagline = game.tagline.toLowerCase();
+    expect(tagline).toContain('flashlight');
+    expect(tagline).toContain('fish net');
+    expect(tagline).toContain('ghosts');
+    const description = game.description.toLowerCase();
+    for (const word of ['graveyard', 'flashlight', 'fish net', 'ghosts', '10 points', 'no fighting', 'no attacks', '1, 2 or 4 minutes', 'difficulty', 'beam', 'faster']) {
+      expect(description).toContain(word);
+    }
+    const keywords = description + ' ' + tagline;
+    for (const word of ['ghost', 'flashlight', 'light', 'fish net', 'catch', 'points', 'graveyard', 'beam']) expect(keywords).toContain(word);
+  });
+
+  it('gives Ghost Hunt 4-way move side keys with no jump/attack rows and Move for all six heroes', () => {
+    const game = registry.get('ghost-hunt')!;
+    expect(game.sideKeys).toEqual({
+      left: { move: 'W A S D', jump: '', attack: '' },
+      right: { move: '← ↑ ↓ →', jump: '', attack: '' },
+    });
+    expect(Object.keys(game.controls).sort()).toEqual([...HEROES].sort());
+    for (const hero of HEROES) {
+      expect(game.controls[hero]).toEqual({ move: 'Move', jump: '', attack: '' });
+    }
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(keys.left).toEqual({ move: 'W A S D', jump: '', attack: '' });
+    expect(keys.right).toEqual({ move: '← ↑ ↓ →', jump: '', attack: '' });
+    // SIDE_KEYS is never mutated by the override merge.
+    expect(SIDE_KEYS.left).toEqual({ move: 'A / D', jump: 'W', attack: 'F' });
+    expect(SIDE_KEYS.right).toEqual({ move: '← / →', jump: '↑', attack: 'Num 0' });
+  });
+
+  it('renders one Move row per active Ghost Hunt hero with a hint and no action keys (F / Num 0 unused)', () => {
+    const game = registry.get('ghost-hunt')!;
+    const keys = getGameSideKeys(game.sideKeys);
+    for (const hero of HEROES) {
+      expect(getControlRows(keys.left, game.controls[hero])).toEqual([{ slot: 'move', keys: 'W A S D', action: 'Move' }]);
+      expect(getControlRows(keys.right, game.controls[hero])).toEqual([{ slot: 'move', keys: '← ↑ ↓ →', action: 'Move' }]);
+    }
+    expect(getControlRows(SIDE_KEYS.left, game.controls.bowser)).toEqual([{ slot: 'move', keys: 'A / D', action: 'Move' }]);
+    expect(buildControlsHint(keys, game.controls.bowser, game.controls.waluigi)).toBe(
+      'P1 left keys: W A S D · P2 right keys: ← ↑ ↓ → · P2 gets the other hero.',
+    );
+  });
+
+  it('offers Ghost Hunt exactly 1 / 2 / 4 MIN round lengths with 2 MIN fallback, and wide/medium/narrow difficulty hints', () => {
+    const game = registry.get('ghost-hunt')!;
+    expect(getDurationOptions(game).map((o) => o.value)).toEqual([60, 120, 240]);
+    expect(getDurationOptions(game).map((o) => o.label)).toEqual(['1 MIN', '2 MIN', '4 MIN']);
+    expect(getDurationOptions(game).some((o) => o.value === 300)).toBe(false);
+    expect(resolveDurationForGame(300, game)).toBe(120);
+    expect(resolveDurationForGame(240, game)).toBe(240);
+    expect(resolveDurationForGame(60, game)).toBe(60);
+    // Brawl keeps its own 1 / 2 / 5 MIN options and accepts 300.
+    expect(getDurationOptions(registry.get('platformer')).map((o) => o.value)).toEqual([60, 120, 300]);
+    expect(resolveDurationForGame(300, registry.get('platformer'))).toBe(300);
+    expect(resolveDurationForGame(240, registry.get('platformer'))).toBe(120);
+    expect(game.difficultyHints).toEqual({
+      easy: 'Wide beam · slow ghosts',
+      normal: 'Medium beam · quick ghosts',
+      hard: 'Narrow beam · fastest ghosts',
+    });
+    expect(buildDifficultyOptions(game)).toEqual([
+      { value: 'easy', label: 'EASY', hint: 'Wide beam · slow ghosts' },
+      { value: 'normal', label: 'NORMAL', hint: 'Medium beam · quick ghosts' },
+      { value: 'hard', label: 'HARD', hint: 'Narrow beam · fastest ghosts' },
+    ]);
+  });
+
+  it('builds Ghost Hunt results kickers with 4 MIN for 240s, difficulty on and no season', () => {
+    const game = registry.get('ghost-hunt')!;
+    const kicker = (d: 60 | 120 | 240 | 300, diff: 'easy' | 'normal' | 'hard') =>
+      buildResultsKicker(d, diff, 'random', gameUsesRoundLength(game), gameUsesSeason(game), gameUsesDifficulty(game));
+    expect(kicker(240, 'hard')).toBe('ROUND COMPLETE · 4 MIN · HARD');
+    expect(kicker(60, 'easy')).toBe('ROUND COMPLETE · 1 MIN · EASY');
+    expect(kicker(120, 'normal')).toBe('ROUND COMPLETE · 2 MIN · NORMAL');
+    // Season stays hidden even when config.season is a fixed season.
+    expect(buildResultsKicker(240, 'hard', 'autumn', true, false, true)).toBe('ROUND COMPLETE · 4 MIN · HARD');
+    // Brawl keeps its all-on kicker with season.
+    expect(buildResultsKicker(300, 'normal', 'spring', true, true, true)).toBe('ROUND COMPLETE · 5 MIN · NORMAL · SPRING');
   });
 });
