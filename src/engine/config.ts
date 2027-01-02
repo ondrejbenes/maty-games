@@ -119,6 +119,11 @@ export function gameUsesDifficulty(game?: Pick<MinigameDefinition, 'usesDifficul
   return game?.usesDifficulty !== false;
 }
 
+/** Default true; a game opting out of the HUD timer gets it hidden and its time value ignored. */
+export function gameUsesTimer(game?: Pick<MinigameDefinition, 'usesTimer'> | null): boolean {
+  return game?.usesTimer !== false;
+}
+
 /** Lobby ROUND LENGTH options for the selected game; respects order, de-dupes and ignores invalid values. */
 export function getDurationOptions(
   game?: Pick<MinigameDefinition, 'roundLengthOptions'> | null,

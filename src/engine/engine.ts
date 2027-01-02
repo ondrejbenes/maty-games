@@ -10,6 +10,7 @@ import {
   gameUsesDifficulty,
   gameUsesRoundLength,
   gameUsesSeason,
+  gameUsesTimer,
   getControlRows,
   getDurationOptions,
   getGameSideKeys,
@@ -248,6 +249,8 @@ export class MinigameEngine {
   private phase: EnginePhase = 'lobby';
   private config: MatchConfig = { ...DEFAULT_CONFIG };
   private selectedGameId: string;
+  /** Mirrors `gameUsesTimer` for the game of the current match. */
+  private timerActive = true;
   /** Last allowed ROUND LENGTH per game id, so switching games and back restores it. */
   private readonly savedDurations = new Map<string, DurationSec>();
 
@@ -480,6 +483,7 @@ export class MinigameEngine {
     this.durationGroup.hidden = !gameUsesRoundLength(game);
     this.difficultyGroup.hidden = !gameUsesDifficulty(game);
     this.seasonGroup.hidden = !gameUsesSeason(game);
+    this.syncTimerVisibility(gameUsesTimer(game));
 
     const durations = this.q('[data-durations]');
     durations.replaceChildren();
@@ -700,11 +704,11 @@ export class MinigameEngine {
     if (this.phase !== 'lobby' && this.phase !== 'results') return;
     this.teardownInstance();
     const token = ++this.matchToken;
+    const game = this.registry.get(this.selectedGameId) ?? this.registry.list()[0];
+    this.syncTimerVisibility(gameUsesTimer(game));
     this.resetHud();
     this.clearLobbyError();
     this.setPhase('playing');
-
-    const game = this.registry.get(this.selectedGameId) ?? this.registry.list()[0];
     const config: Readonly<MatchConfig> = Object.freeze({ ...this.config });
     const ctx: MinigameContext = {
       mount: this.mount,
@@ -813,8 +817,24 @@ export class MinigameEngine {
 
   // ---------------------------------------------------------------- HUD
 
+  private syncTimerVisibility(active: boolean): void {
+    this.timerActive = active;
+    this.timeEl.hidden = !active;
+    this.timeEl.setAttribute('aria-hidden', active ? 'false' : 'true');
+    if (active) {
+      this.timeEl.setAttribute('role', 'timer');
+      this.timeEl.setAttribute('aria-label', 'Time remaining');
+    } else {
+      this.timeEl.removeAttribute('role');
+      this.timeEl.setAttribute('aria-label', 'No timer');
+      this.timeEl.textContent = '';
+    }
+  }
+
   private resetHud(): void {
-    this.timeEl.textContent = formatTime(this.config.durationSec * 1000);
+    if (this.timerActive) {
+      this.timeEl.textContent = formatTime(this.config.durationSec * 1000);
+    }
     this.timeEl.classList.remove('is-urgent');
     for (const side of SIDES) {
       const refs = this.hudRefs[side];
@@ -827,9 +847,13 @@ export class MinigameEngine {
   }
 
   private renderHud(state: HudState): void {
-    const timeMs = typeof state?.timeLeftMs === 'number' && Number.isFinite(state.timeLeftMs) ? Math.max(0, state.timeLeftMs) : 0;
-    setText(this.timeEl, formatTime(timeMs));
-    this.timeEl.classList.toggle('is-urgent', timeMs > 0 && timeMs <= 10_000);
+    if (this.timerActive) {
+      const timeMs = typeof state?.timeLeftMs === 'number' && Number.isFinite(state.timeLeftMs) ? Math.max(0, state.timeLeftMs) : 0;
+      setText(this.timeEl, formatTime(timeMs));
+      this.timeEl.classList.toggle('is-urgent', timeMs > 0 && timeMs <= 10_000);
+    } else {
+      this.timeEl.classList.remove('is-urgent');
+    }
 
     for (const side of SIDES) {
       const refs = this.hudRefs[side];

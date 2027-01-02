@@ -121,6 +121,11 @@ export interface MinigameDefinition {
   /** Default true. When false the lobby hides DIFFICULTY and the results kicker omits the difficulty. */
   usesDifficulty?: boolean;
   /**
+   * Default true. When false the game has no clock: the engine hides the HUD timer and ignores
+   * `HudState.timeLeftMs` (the game itself decides when the round ends).
+   */
+  usesTimer?: boolean;
+  /**
    * Default false. When true, `finish(result)` keeps `result.winner` if it is an active hero or `'draw'`
    * (e.g. best-of-three round wins); otherwise the score-derived winner is used.
    */

@@ -17,6 +17,7 @@ import {
   gameUsesDifficulty,
   gameUsesRoundLength,
   gameUsesSeason,
+  gameUsesTimer,
   getActiveHeroes,
   getControlRows,
   getDurationOptions,
@@ -427,6 +428,17 @@ describe('per-game side keys, controls rows, hint and kicker', () => {
     expect(gameUsesDifficulty({})).toBe(true);
     expect(gameUsesDifficulty({ usesDifficulty: true })).toBe(true);
     expect(gameUsesDifficulty({ usesDifficulty: false })).toBe(false);
+  });
+
+  it('treats usesTimer as true unless a game sets it to false', () => {
+    expect(gameUsesTimer(undefined)).toBe(true);
+    expect(gameUsesTimer(null)).toBe(true);
+    expect(gameUsesTimer({})).toBe(true);
+    expect(gameUsesTimer({ usesTimer: true })).toBe(true);
+  });
+
+  it('returns false for gameUsesTimer only when usesTimer is explicitly false', () => {
+    expect(gameUsesTimer({ usesTimer: false })).toBe(false);
   });
 
   it('omits the season from the results kicker only when the game opts out', () => {
