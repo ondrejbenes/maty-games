@@ -4,17 +4,21 @@ The shell in `src/engine/` and `src/ui/` owns navigation, the lobby, match setti
 handling and the results screen. A minigame only owns what happens inside its 16:9 mount, driven
 through the `MinigameContext` passed to `create(ctx)`.
 
-**Implementation status (2027-01-01):** five games and six heroes implemented. Registry order (also
+**Implementation status (2027-01-02):** six games and six heroes implemented. Registry order (also
 lobby order, first = default): **Block Bros. Brawl** (`platformer`, `src/games/platformer/`), **Little
 Houses** (`little-houses`, `src/games/little-houses/`), **Gold Mountain** (`gold-mountain`,
-`src/games/gold-mountain/`), **Mushroom Hunt** (`mushroom-hunt`, `src/games/mushroom-hunt/`) and
-**Ghost Hunt** (`ghost-hunt`, `src/games/ghost-hunt/`). All five share the six-hero roster (`mario`,
-`luigi`, `peach`, `daisy`, `bowser`, `waluigi`) and swappable hero/keyboard sides. Brawl, Little Houses
-and Mushroom Hunt use seasons; Gold Mountain and Ghost Hunt do not. E6 adds the 4 MIN round length
+`src/games/gold-mountain/`), **Mushroom Hunt** (`mushroom-hunt`, `src/games/mushroom-hunt/`),
+**Ghost Hunt** (`ghost-hunt`, `src/games/ghost-hunt/`) and **Fishing Rods** (`fishing-rods`,
+`src/games/fishing-rods/`). All six share the six-hero roster (`mario`, `luigi`, `peach`, `daisy`,
+`bowser`, `waluigi`) and swappable hero/keyboard sides. Brawl, Little Houses and Mushroom Hunt use
+seasons; Gold Mountain, Ghost Hunt and Fishing Rods do not. E6 adds the 4 MIN round length
 (`DurationSec = 60 | 120 | 240 | 300`), per-game round-length lists (`roundLengthOptions`,
 `getDurationOptions`, `resolveDurationForGame`) and per-game session memory (`savedDurations` in the
 engine instance), so the lobby rebuilds ROUND LENGTH radios per game, restores each game's remembered
-choice when switching back, and uses a non-persisted fallback when a duration is not offered.
+choice when switching back, and uses a non-persisted fallback when a duration is not offered. E7 adds
+`usesTimer?: boolean` (default true) and `gameUsesTimer(game?)`: when false (Fishing Rods) the engine
+hides the HUD timer (`[data-time]`), ignores `HudState.timeLeftMs` formatting/urgency and keeps the
+center Pause/Quit controls centered; switching to a timer game restores the timer display/aria.
 
 - **Block Bros. Brawl** includes six distinct weapons (melee, Peach's Heart Wand and Bowser's Fire
   Flower projectiles, Waluigi's long Racket), always-visible held weapons and ground facing cues, the
@@ -103,14 +107,40 @@ choice when switching back, and uses a non-persisted fallback when a duration is
   `usesSeason: false`, no `trustWinner`, single `Move` row per side with `sideKeys` `W A S D` /
   `← ↑ ↓ →` (empty jump/attack) and all six heroes `{ move: 'Move', jump: '', attack: '' }`. Shares
   Brawl hero art at 90 px tall. Gameplay rules/constants and dev hook: `docs/GHOST_HUNT.md`.
+- **Fishing Rods** is a fixed 1280×720 **pier over a lake viewed ~45° down** (wooden trapezoid deck,
+  water/boat/lilies/waves, **8 numbered coloured rod stands** 1–4 left rail / 5–8 right rail), shared
+  Brawl hero art for all six heroes (90 px, P1/P2 tags), held rod + line + bobber when fishing, no
+  combat/damage (5/5 hearts always). It hides **all four settings**: no round length, difficulty,
+  season or HUD timer (`usesRoundLength: false`, `usesDifficulty: false`, `usesSeason: false`,
+  `usesTimer: false`), sets `trustWinner: true`, has no `roundLengthOptions`/`difficultyHints`, is
+  controlled with `W A S D`+`F` / arrows+`Num 0` (`move: 'Move'`, `jump: ''`, `attack: 'Pick Rod'` for
+  all six heroes, two lobby rows per side) and shows a bare `ROUND COMPLETE` results kicker. Each match
+  hides exactly **2 evil + 6 good** fish (`createRodSet(Math.random)` Fisher-Yates shuffle fresh per
+  instance/Play Again); each rod is claimed once and each angler holds at most one. Every selection
+  round uses **one shared 15 s pick window** (`AUTO_PICK_MS = 15000`): the first picker casts and waits
+  (`WAITING FOR P2…`) — no bites start until both hold rods (at 0 s still-free anglers auto-claim
+  random distinct remaining rods; the clock never resets on the first pick; same-stand race → first
+  claim wins, loser stays free). Then both bites roll independently in **900–1800 ms**: good fish
+  gives **+1** (rod consumed, angler waits), evil fish starts the ending immediately (other angler
+  wins even with fewer points; pending other rod retired `caught`); good+evil in the same batch
+  applies +1 first then ends; both evil → both thrown → draw; both good → next pick round with a fresh
+  15 s (rods 8→6→4→2→0); exhaustion fallback (all rods, no evil) uses points/tie draw (real all-good
+  run 4–4). **Evil ending (~2.2 s):** spiky fish leaps from the water, latches on, hurls hero+rod in a
+  long tumbling arc across the pier into the water on the opposite side (left stand → right lake,
+  right → left, 92 px past the far rail, in bounds), crown splash/ripples/droplets, banner at splash
+  (`SPLASH! EVIL FISH! <CATCHER> IS ALL WET — <WINNER> WINS!` or `BOTH ANGLERS ARE ALL WET — DRAW!`),
+  fish gloats/sinks; pause freezes mid-flight; results reasons e.g. `<Name> hooked an evil spiky fish
+  — <Winner> wins!`, `Both anglers hooked evil fish — draw!`, `All rods used — <Name> wins on points
+  a–b!`; the declared winner is kept by `trustWinner` even with fewer points. Gameplay
+  rules/constants and dev hook: `docs/FISHING_RODS.md`.
 
 Hero sprites are canonically right-facing. Mario and Luigi use photo cutouts in Brawl, Little Houses,
-Mushroom Hunt and Ghost Hunt (Mario's cutout is mirrored before the M is drawn; Luigi's photographed
-power glove is removed from the sprite and drawn in-game); Peach, Daisy, Bowser and Waluigi are
-procedural voxel art (`src/games/platformer/hero-art.ts`). Mushroom Hunt and Ghost Hunt share Brawl's
-hero art — the same `/sprites/mario.png` + `/sprites/luigi.png` photo sprites and `drawHeroArt` voxels
-— displayed 92 px tall in Mushroom Hunt and 90 px in Ghost Hunt (Brawl 124 px), so changes to those
-assets/`hero-art.ts` flow into both. Gold Mountain cars are procedural 3-view
+Mushroom Hunt, Ghost Hunt and Fishing Rods (Mario's cutout is mirrored before the M is drawn; Luigi's
+photographed power glove is removed from the sprite and drawn in-game); Peach, Daisy, Bowser and
+Waluigi are procedural voxel art (`src/games/platformer/hero-art.ts`). Mushroom Hunt, Ghost Hunt and
+Fishing Rods share Brawl's hero art — the same `/sprites/mario.png` + `/sprites/luigi.png` photo sprites
+and `drawHeroArt` voxels — displayed 92 px tall in Mushroom Hunt and 90 px in Ghost Hunt and Fishing
+Rods (Brawl 124 px), so changes to those assets/`hero-art.ts` flow into all three. Gold Mountain cars are procedural 3-view
 sprites (side 80×38, rear/front 48×46) for all six heroes with visible drivers baked in; the photo
 cutouts in `public/sprites/cars/` are kept as reference/inspiration only and are not loaded at runtime.
 This document remains the authority for the shell contract and the boundary between engine and
@@ -122,7 +152,7 @@ minigames.
 | --- | --- | --- |
 | `src/games/<id>/**` | Game | Owns everything inside the 16:9 mount. Keep the game's exported `MinigameDefinition`. Pure rules/constants belong in `rules.ts`, not duplicated in the scene. |
 | `src/engine/**`, `src/ui/**`, `src/main.ts`, `index.html` | Engine | Do not edit for gameplay needs. If a real contract gap blocks a game, make the smallest change, update this document, and report it. |
-| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach, Daisy, Bowser and Waluigi are procedural right-facing voxel art (`src/games/platformer/hero-art.ts` / each game's `art.ts`), not photos. Brawl, Little Houses, Mushroom Hunt and Ghost Hunt load the same two `/sprites/{mario,luigi}.png` files; Mushroom Hunt and Ghost Hunt have no hero art of their own and import `src/games/platformer/hero-art.ts` (`drawHeroArt`/`HERO_ART`/`HeroArtId`) for the other four, so edits there affect Brawl, Mushroom Hunt and Ghost Hunt. |
+| `public/sprites/mario.png`, `public/sprites/luigi.png` | Sprites | Do not create, overwrite or delete. Load them from Phaser with `/sprites/mario.png` and `/sprites/luigi.png`. Source identity: `assets/mario.jpg` = cyan figure (M) -> `mario.png` 460×768, cutout mirrored to face right, M unmirrored; `assets/luigi.jpg` = orange figure (L) -> `luigi.png` 416×768, photographed blue power glove removed from the sprite (source photo still has it; the game draws Luigi's glove); never swap them or restore the glove. Both face right canonically (`flipX = facing < 0`). Peach, Daisy, Bowser and Waluigi are procedural right-facing voxel art (`src/games/platformer/hero-art.ts` / each game's `art.ts`), not photos. Brawl, Little Houses, Mushroom Hunt, Ghost Hunt and Fishing Rods load the same two `/sprites/{mario,luigi}.png` files; Mushroom Hunt, Ghost Hunt and Fishing Rods have no hero art of their own and import `src/games/platformer/hero-art.ts` (`drawHeroArt`/`HERO_ART`/`HeroArtId`) for the other four, so edits there affect Brawl, Mushroom Hunt, Ghost Hunt and Fishing Rods. |
 | `public/sprites/cars/{mario,luigi,peach,daisy}.png` | Sprites (reference) | Toy-car photo cutouts from `assets/cars/*.jpg` (4000×3000 photos), mirrored to face right, content height 340 px, no drivers baked in. **Reference/inspiration only since Gold Mountain v2** — the game draws its own procedural 3-view cars and makes no `/sprites/cars/*.png` requests at runtime. Do not overwrite or restore unmirrored/untrimmed versions. Pipeline/verification: `assets/cars/processed/`, `public/sprites/cars/README.md`. |
 | `assets/`, `assets/cars/` | Source photos | Do not modify the source photos. Player-sprite scripts/previews live in `assets/processed/` (`public/sprites/README.md`); car scripts/meta/previews live in `assets/cars/processed/` (`public/sprites/cars/README.md`). |
 
@@ -133,12 +163,12 @@ index.html                     #app root, favicon, loads src/main.ts
 src/main.ts                    imports bundled pixel font + stylesheet, creates MinigameEngine, installs dev debug hook
 src/ui/style.css               blocky Minecraft/LEGO lobby, HUD, pause and results styles
 src/engine/types.ts            every shared contract type (source of truth)
-src/engine/config.ts           preset metadata, DURATION_OPTIONS (60/120/240/300), DEFAULT_ROUND_LENGTH_OPTIONS ([60,120,300]), SIDE_KEYS, ACTION_SLOTS, SIDE_OPTIONS (6 heroes), DEFAULT_CONFIG, validators, roster/side helpers (pickHero, getSides, getSideForHero, getHeroForSide, getActiveHeroes), per-game helpers (getGameSideKeys, getControlRows, buildControlsHint, gameUsesRoundLength, gameUsesSeason, gameUsesDifficulty, getDurationOptions, resolveDurationForGame, buildDifficultyOptions, buildResultsKicker), formatTime
+src/engine/config.ts           preset metadata, DURATION_OPTIONS (60/120/240/300), DEFAULT_ROUND_LENGTH_OPTIONS ([60,120,300]), SIDE_KEYS, ACTION_SLOTS, SIDE_OPTIONS (6 heroes), DEFAULT_CONFIG, validators, roster/side helpers (pickHero, getSides, getSideForHero, getHeroForSide, getActiveHeroes), per-game helpers (getGameSideKeys, getControlRows, buildControlsHint, gameUsesRoundLength, gameUsesSeason, gameUsesDifficulty, gameUsesTimer, getDurationOptions, resolveDurationForGame, buildDifficultyOptions, buildResultsKicker), formatTime
 src/engine/result.ts           getWinner(score, leftHero, rightHero), sanitizeResult(input, roster, options?), makeResult(..., roster, reason?, winnerOverride?)
-src/engine/registry.ts         MinigameRegistry class + app singleton `registry` (registers platformerGame, littleHousesGame, goldMountainGame, mushroomHuntGame, ghostHuntGame in that order)
-src/engine/engine.ts           MinigameEngine: screens, lobby auto-swap 6-hero roster, per-game side keys/controls + ROUND LENGTH radios rebuild/fallback + per-game `savedDurations` session memory + ROUND LENGTH/SEASON/DIFFICULTY visibility + per-game difficulty hints, active-two HUD/results, optional trusted winner, pause, finish, Play Again, debug API, generic unload guard
-src/engine/config.test.ts      pure tests for presets, 6-hero roster/auto-swap/side helpers, validators, per-game side keys/controls rows/hint/kicker, usesRoundLength/usesSeason/usesDifficulty/difficulty hints, E6 duration options/fallback/kicker 4 MIN, formatTime, active-only/trusted winner/result (42 tests)
-src/engine/registry.test.ts    pure tests for registry rules/order + all five games' registration metadata (24 tests)
+src/engine/registry.ts         MinigameRegistry class + app singleton `registry` (registers platformerGame, littleHousesGame, goldMountainGame, mushroomHuntGame, ghostHuntGame, fishingRodsGame in that order)
+src/engine/engine.ts           MinigameEngine: screens, lobby auto-swap 6-hero roster, per-game side keys/controls + ROUND LENGTH radios rebuild/fallback + per-game `savedDurations` session memory + ROUND LENGTH/SEASON/DIFFICULTY visibility + per-game difficulty hints + E7 HUD timer hide/restore (`usesTimer`/`gameUsesTimer`), active-two HUD/results, optional trusted winner, pause, finish, Play Again, debug API, generic unload guard
+src/engine/config.test.ts      pure tests for presets, 6-hero roster/auto-swap/side helpers, validators, per-game side keys/controls rows/hint/kicker, usesRoundLength/usesSeason/usesDifficulty/difficulty hints, E6 duration options/fallback/kicker 4 MIN, E7 `gameUsesTimer`, formatTime, active-only/trusted winner/result (44 tests)
+src/engine/registry.test.ts    pure tests for registry rules/order + all six games' registration metadata incl. Fishing Rods flags/timer-off/controls/kicker (28 tests)
 src/games/platformer/index.ts  platformerGame definition + create(ctx) (resolves season + layout once per round, copies both heroes), pause/resume/destroy, boot-failure fallback, Phaser visibility-listener cleanup, dev hook, lazy Phaser import
 src/games/platformer/rules.ts  pure constants + helpers (layouts, seasons, physics, 6-hero weapons + Peach heart/Bowser fireball projectiles, always-held weapon mounts/poses `HELD_WEAPONS`/`heldWeaponPose`/`FACING_CUE`, Sleepy idle helper, enemies incl. Boo and Bob-omb + fuse/blast/rarity helpers, spawning, input sides, side spawns, windup, clock, HUD)
 src/games/platformer/scene.ts  BrawlScene (Phaser.Scene): world, seasonal weather, input (capture-phase codes, modifier-chord guard), active-roster players (6 heroes) with always-held weapons + facing cues, projectiles (Peach heart, Bowser fireball), sleepy state, enemies (incl. Bob-omb waddle/fuse UI/defuse/blast), combat, visuals
@@ -170,6 +200,12 @@ src/games/ghost-hunt/scene.ts  GhostHuntScene (Phaser.Scene): preloads shared `/
 src/games/ghost-hunt/art.ts    procedural night graveyard (haunted house, moon, tombstones, dead trees, pumpkins, fog, fireflies), flashlight beam/aura, ghosts (3 colours, 3 reveal looks: hidden/scared/normal close-net), fish net + flashlight overlays, FX; hero textures via shared `../platformer/hero-art` (`HERO_TEX`: photo keys for Mario/Luigi, voxel canvases for the other four; no own hero grids)
 src/games/ghost-hunt/sfx.ts    WebAudio-synth SFX (start bell, ghost reveal, net swoosh, catch, poof, ticks, time up)
 src/games/ghost-hunt/rules.test.ts pure Ghost Hunt rule tests (58 tests)
+src/games/fishing-rods/index.ts  fishingRodsGame definition (usesRoundLength: false, usesDifficulty: false, usesSeason: false, usesTimer: false, trustWinner: true, no roundLengthOptions/difficultyHints, WASD+F/arrows+Num 0 sideKeys, 6-hero Move+Pick Rod controls) + create(ctx), pause/resume/destroy, boot fallback, visibility cleanup, dev hook, lazy Phaser import
+src/games/fishing-rods/rules.ts  pure constants + helpers (45° pier/lake `PIER`/`onPier`/`inWater`/`clampToPier`/`moveOnPier`/`validateLayout`, 8 rods/defs/colours/stands, `createRodSet` 2 evil + 6 good Fisher-Yates, `rollBiteMs` 900–1800, `pickAutoRod`, `rodInPickRange`/`canPickRod`/`nearestAvailableRod`, shared pick clock `tickPickTimer`/`pickTimerText`/`bothPicked`/`bothWaiting`, `resolveBites`/`applyGoodCatch`/`decideWinner`/`finishReason`/`endingCopy`/`winnerName`, evil throw `acrossPierLanding`/`throwArcPoint`/`evilCatchStage`, HUD/input/copy helpers)
+src/games/fishing-rods/scene.ts  FishingRodsScene (Phaser.Scene): preloads shared `/sprites/{mario,luigi}.png`, 45° pier/lake scene, 8 numbered rod stands, shared 15 s pick clock + auto-pick, synchronized bites, evil fish leap/latch/arc throw across pier/splash ending, 10-code capture-phase input, HUD push, debug methods
+src/games/fishing-rods/art.ts    procedural lake/water sparkles/waves/fish shadows/boat/lilies/reeds, trapezoid pier planks/ropes/posts, numbered stand flags + 8 coloured rods, bobbers/lines, evil spiky fish leap/latch/throw/splash/ripples/droplets, FX; hero textures via shared `../platformer/hero-art` (`HERO_TEX`: photo keys for Mario/Luigi, voxel canvases for the other four; no own hero grids)
+src/games/fishing-rods/sfx.ts    WebAudio-synth SFX (intro, cast plop, bite ding, good fanfare, evil sting, leap whoosh, chomp, splash, auto-pick ticks, pick-round/fishing-start chimes, ending win/draw cadence)
+src/games/fishing-rods/rules.test.ts pure Fishing Rods rule tests (45 tests)
 public/sprites/                mario.png, luigi.png + README.md (cutout pipeline and verification); cars/{mario,luigi,peach,daisy}.png + cars/README.md (reference-only cutouts, not loaded by gameplay)
 assets/                        source photos + assets/processed/ sprite scripts/previews + assets/cars/ (car photos + processed/ scripts/meta/previews)
 docs/ENGINE_CONTRACT.md        this file
@@ -178,6 +214,7 @@ docs/LITTLE_HOUSES.md          Little Houses spec + implementation notes (town g
 docs/GOLD_MOUNTAIN.md          Gold Mountain v2 spec + implementation notes (metadata, time limits, best-of-three/trustWinner, 8×6 maze, lane driving, 6-hero 3-view cars, turtles, debug hook)
 docs/MUSHROOM_HUNT.md          Mushroom Hunt spec + implementation notes (8-house grid, stashes, knock/collect, 1 s waits, attack penalty, debug hook)
 docs/GHOST_HUNT.md             Ghost Hunt spec + implementation notes (1/2/4 min single round, dark graveyard/beams, `PLAYER_BOUNDS` top-HUD clearance, hidden/close/lit reveal & 80 px close reveal, snare speed damping, difficulty beam/speed tables, 594 ms fish-net hold, time-up/finish net clearing, respawn, debug hook, limitations)
+docs/FISHING_RODS.md           Fishing Rods spec + implementation notes (45° pier/lake, 8 rods 2 evil/6 good, shared 15 s pick window/auto-pick, 900–1800 ms bites, +1 good fish, evil leap/arc throw/splash ending, winner trust/exhaustion fallback, debug hook, limitations)
 docs/...                       gameplay docs for other/future games
 README.md                      user-facing overview: quick start, controls, scripts, adding a game
 AGENTS.md                      operating guide for coding agents
@@ -268,6 +305,12 @@ interface MinigameDefinition {
   /** Default true. When false the lobby hides DIFFICULTY and the results kicker omits the difficulty. */
   usesDifficulty?: boolean;
   /**
+   * Default true. When false the game has no HUD clock (E7): the engine hides the HUD timer,
+   * skips formatting/urgency for `HudState.timeLeftMs`, and the center Pause/Quit controls stay
+   * centered. The game itself owns any in-scene timers. Fishing Rods uses false.
+   */
+  usesTimer?: boolean;
+  /**
    * Default false. When true, `finish(result)` keeps `result.winner` if it is an active hero or `'draw'`
    * (e.g. best-of-three round wins); otherwise the score-derived winner is used.
    */
@@ -289,7 +332,7 @@ Also exported from `src/engine/config.ts`:
 - `SEASON_IDS` (`['spring','summer','autumn','winter']`), `SEASON_OPTIONS` (`RANDOM`/`SPRING`/`SUMMER`/`AUTUMN`/`WINTER` with short hints), `SIDE_OPTIONS` (all six heroes: `MARIO` Sword, `LUIGI` Power Glove, `PEACH` Heart Wand, `DAISY` Flower Hammer, `BOWSER` Fire Flower, `WALUIGI` Racket; used for both side selectors).
 - `SIDE_KEYS`: default `{ left: { move: 'A / D', jump: 'W', attack: 'F' }, right: { move: '← / →', jump: '↑', attack: 'Num 0' } }`. The physical right attack code is `Numpad0`; `Ctrl` and `/` are not mapped.
 - `ACTION_SLOTS`: `['move', 'jump', 'attack']` (fixed controls row order).
-- Per-game helpers: `getGameSideKeys(overrides?)` returns fresh `{ left, right }` `SideKeys` merged over `SIDE_KEYS` (left/right independently; missing or `undefined` fields fall back; empty-string labels are kept; never mutates `SIDE_KEYS`); `getControlRows(keys, actions)` returns `{ slot, keys, action }[]` skipping slots whose key label or action label is empty/whitespace; `buildControlsHint(sideKeys, leftActions, rightActions)` builds the lobby hero-rows hint from the visible key labels; `gameUsesRoundLength(game?)` returns `game?.usesRoundLength !== false`; `gameUsesSeason(game?)` returns `game?.usesSeason !== false`; `gameUsesDifficulty(game?)` returns `game?.usesDifficulty !== false`; `getDurationOptions(game?)` returns the lobby ROUND LENGTH `{ value, label, hint }[]` for the game's `roundLengthOptions` in declared order, ignoring invalid/duplicate values and falling back to `DEFAULT_ROUND_LENGTH_OPTIONS` (`[60, 120, 300]`) when missing/empty/all-invalid, with labels/hints from `DURATION_OPTIONS` (never mutates `DURATION_OPTIONS`); `resolveDurationForGame(current, game?)` returns `current` if it is in `getDurationOptions(game)`, else `120` if allowed, else that list's first value, else `120`; `buildDifficultyOptions(game?)` returns `{ value, label, hint }[]` cloned from `DIFFICULTY_OPTIONS` with `game?.difficultyHints[value] ?? option.hint` (missing game/entries fall back; never mutates `DIFFICULTY_OPTIONS`); `buildResultsKicker(durationSec, difficulty, season, usesRoundLength = true, usesSeason = true, usesDifficulty = true)` returns `ROUND COMPLETE · [<duration> · ][<difficulty> · ]<season>` with each disabled part omitted and no dangling separators (`RANDOM SEASON` when season is on and random); duration resolves via `DURATION_OPTIONS` (`240` → `4 MIN`, `300` → `5 MIN`). Examples: all on → `ROUND COMPLETE · 2 MIN · NORMAL · SPRING`; Ghost Hunt 4 min hard → `ROUND COMPLETE · 4 MIN · HARD`; Little Houses (duration off) → `ROUND COMPLETE · NORMAL · SPRING`; Gold Mountain (duration + season off) → `ROUND COMPLETE · HARD`; Mushroom Hunt (duration + difficulty off) → `ROUND COMPLETE · SPRING` / `ROUND COMPLETE · RANDOM SEASON`.
+- Per-game helpers: `getGameSideKeys(overrides?)` returns fresh `{ left, right }` `SideKeys` merged over `SIDE_KEYS` (left/right independently; missing or `undefined` fields fall back; empty-string labels are kept; never mutates `SIDE_KEYS`); `getControlRows(keys, actions)` returns `{ slot, keys, action }[]` skipping slots whose key label or action label is empty/whitespace; `buildControlsHint(sideKeys, leftActions, rightActions)` builds the lobby hero-rows hint from the visible key labels; `gameUsesRoundLength(game?)` returns `game?.usesRoundLength !== false`; `gameUsesSeason(game?)` returns `game?.usesSeason !== false`; `gameUsesDifficulty(game?)` returns `game?.usesDifficulty !== false`; `gameUsesTimer(game?)` returns `game?.usesTimer !== false`; `getDurationOptions(game?)` returns the lobby ROUND LENGTH `{ value, label, hint }[]` for the game's `roundLengthOptions` in declared order, ignoring invalid/duplicate values and falling back to `DEFAULT_ROUND_LENGTH_OPTIONS` (`[60, 120, 300]`) when missing/empty/all-invalid, with labels/hints from `DURATION_OPTIONS` (never mutates `DURATION_OPTIONS`); `resolveDurationForGame(current, game?)` returns `current` if it is in `getDurationOptions(game)`, else `120` if allowed, else that list's first value, else `120`; `buildDifficultyOptions(game?)` returns `{ value, label, hint }[]` cloned from `DIFFICULTY_OPTIONS` with `game?.difficultyHints[value] ?? option.hint` (missing game/entries fall back; never mutates `DIFFICULTY_OPTIONS`); `buildResultsKicker(durationSec, difficulty, season, usesRoundLength = true, usesSeason = true, usesDifficulty = true)` returns `ROUND COMPLETE · [<duration> · ][<difficulty> · ]<season>` with each disabled part omitted and no dangling separators (`RANDOM SEASON` when season is on and random); duration resolves via `DURATION_OPTIONS` (`240` → `4 MIN`, `300` → `5 MIN`). Examples: all on → `ROUND COMPLETE · 2 MIN · NORMAL · SPRING`; Ghost Hunt 4 min hard → `ROUND COMPLETE · 4 MIN · HARD`; Little Houses (duration off) → `ROUND COMPLETE · NORMAL · SPRING`; Gold Mountain (duration + season off) → `ROUND COMPLETE · HARD`; Mushroom Hunt (duration + difficulty off) → `ROUND COMPLETE · SPRING` / `ROUND COMPLETE · RANDOM SEASON`.
 - `DEFAULT_CONFIG`: frozen `{ durationSec: 120, difficulty: 'normal', season: 'random', leftHero: 'mario', rightHero: 'luigi' }`.
 - Validators: `isDurationSec`, `isDifficulty`, `isSeasonId`, `isSeasonSetting`, `isPlayerId`, `isLeftHero`, `isRightHero`, `isValidRoster(left, right)` (both known heroes and `left !== right`).
 - Pure helpers: `getSeasonLabel(setting)` (returns option label, e.g. `'WINTER'`, `'RANDOM'`), `pickHero(config, side, hero)` (applies a lobby pick: if `hero` is on the other side, that side auto-swaps to the picker's previous hero, so both sides stay distinct), `getSides(config)` -> `{ left, right }` (needs `leftHero` + `rightHero`), `getHeroForSide(config, side)`, `getSideForHero(config, hero)` -> `'left' | 'right' | null` (null for an inactive hero), `getActiveHeroes(config)` -> `[leftHero, rightHero]` in side order, `HeroRoster = Pick<MatchConfig, 'leftHero' | 'rightHero'>`.
@@ -325,16 +368,21 @@ results --Change Settings--------------------------> lobby
   new game requires only a definition + one `registry.register(...)` call in `src/engine/registry.ts`.
   Selected game id persists through Play Again / End Round / Change Settings; the default is the first
   registered game (`platformer`); `little-houses` is second, `gold-mountain` third, `mushroom-hunt`
-  fourth and `ghost-hunt` fifth.
-- **ROUND LENGTH / SEASON / DIFFICULTY visibility + per-game duration radios/memory:** the setup
-  fieldsets `[data-duration-group]`, `[data-season-group]` and `[data-difficulty-group]` are hidden
-  when the selected game sets `usesRoundLength: false`, `usesSeason: false` and/or
+  fourth, `ghost-hunt` fifth and `fishing-rods` sixth.
+- **ROUND LENGTH / SEASON / DIFFICULTY visibility + per-game duration radios/memory + HUD timer:**
+  the setup fieldsets `[data-duration-group]`, `[data-season-group]` and `[data-difficulty-group]` are
+  hidden when the selected game sets `usesRoundLength: false`, `usesSeason: false` and/or
   `usesDifficulty: false` respectively (initial render respects the first registered game; game
   switches and hero picks re-render visibility). The ROUND LENGTH radios (`[data-durations]`) are
   rebuilt from `getDurationOptions(game)` whenever the selected game changes (initial render respects
   the first game): Brawl offers 1/2/5 MIN (`DEFAULT_ROUND_LENGTH_OPTIONS`), Ghost Hunt offers 1/2/4
-  MIN (`roundLengthOptions: [60, 120, 240]`), Little Houses/Gold Mountain/Mushroom Hunt hide ROUND
-  LENGTH. The engine instance keeps `savedDurations: Map<gameId, DurationSec>` — in-memory lobby
+  MIN (`roundLengthOptions: [60, 120, 240]`), Little Houses/Gold Mountain/Mushroom Hunt/Fishing Rods
+  hide ROUND LENGTH. E7 `usesTimer` is separate from the lobby fieldsets: `renderSelectedGame` and
+  `startMatch` call `syncTimerVisibility(gameUsesTimer(game))` — when false (Fishing Rods) the HUD
+  `[data-time]` is hidden/display:none, `aria-hidden="true"`, `role` removed, `aria-label="No timer"`
+  and text emptied; `renderHud` skips time formatting/urgency and the center Pause/Quit controls stay
+  centered. Switching to any timer game restores `hidden=false`, `aria-hidden="false"`,
+  `role="timer"`, `aria-label="Time remaining"` and live formatting. The engine instance keeps `savedDurations: Map<gameId, DurationSec>` — in-memory lobby
   memory that survives Play Again, End Round, Quit and Change Settings but **resets on page reload**.
   On a game switch it (1) saves the outgoing game's `config.durationSec` in `savedDurations` if that
   duration is allowed for the outgoing game, (2) uses the incoming game's remembered duration if one
@@ -346,13 +394,14 @@ results --Change Settings--------------------------> lobby
   Ghost Hunt 4 MIN → Brawl falls back to 2 MIN. Choosing a duration radio validates `isDurationSec`
   and that the value is allowed for the current game (`getDurationOptions`), updates
   `config.durationSec` and saves it in `savedDurations`. Hidden-duration games (Little Houses, Gold
-  Mountain, Mushroom Hunt) do not disturb other games' saved choices. `config.durationSec` (default
-  `120`) always holds the current normalized value even while hidden; `config.season` (default
-  `'random'`) and `config.difficulty` (default `'normal'`) are plain fieldsets that keep their
-  values and stay changeable normally once a game that uses them is selected again. Hidden fieldsets
-  leave no gap; the setup panel shrinks to fit (with all three hidden only the two hero rows and Start
-  remain; with only Difficulty hidden Mushroom Hunt shows Season + hero rows; Ghost Hunt hides only
-  Season).
+  Mountain, Mushroom Hunt, Fishing Rods) do not disturb other games' saved choices. `config.durationSec`
+  (default `120`) always holds the current normalized value even while hidden; `config.season`
+  (default `'random'`) and `config.difficulty` (default `'normal'`) are plain fieldsets that keep
+  their values and stay changeable normally once a game that uses them is selected again. Hidden
+  fieldsets leave no gap; the setup panel shrinks to fit (with all three hidden only the two hero rows
+  and Start remain — Little Houses/Mushroom Hunt hide 2 fields, Gold Mountain hides 2, Fishing Rods
+  hides all 3 and additionally hides the HUD timer; with only Difficulty hidden Mushroom Hunt shows
+  Season + hero rows; Ghost Hunt hides only Season).
 - **Per-game difficulty hints:** the difficulty radios (`[data-difficulties]`) are rebuilt whenever the
   selected game changes, using `buildDifficultyOptions(game)`: each option keeps its `EASY`/`NORMAL`/
   `HARD` label and shows `game.difficultyHints[difficulty] ?? DIFFICULTY_OPTIONS hint` (Gold Mountain
@@ -383,7 +432,8 @@ results --Change Settings--------------------------> lobby
   COMPLETE · HARD · SPRING`); `usesSeason: false` omits the season (Gold Mountain: `ROUND COMPLETE ·
   HARD`; Ghost Hunt 4 min on Hard: `ROUND COMPLETE · 4 MIN · HARD`); `usesDifficulty: false` omits the
   difficulty (Mushroom Hunt: `ROUND COMPLETE · SPRING` / `ROUND COMPLETE · RANDOM SEASON`);
-  combinations omit each disabled part with no dangling separators.
+  Fishing Rods hides all three (bare `ROUND COMPLETE`); combinations omit each disabled part with no
+  dangling separators.
   The game is looked up from the registry by the persisted selected game id (falling back to the first
   registered game if missing). The kicker does not know the resolved season. Only the two
   active heroes are rendered, in side order, with side tags (`P1 · LEFT KEYS` / `P2 · RIGHT KEYS`),
@@ -402,10 +452,12 @@ results --Change Settings--------------------------> lobby
    enemy HP or the escape time limit advertised by the game's `difficultyHints`); the engine applies
    no multipliers. `season === 'random'` must be
    resolved to a concrete `SeasonId` (and a fresh arena layout chosen) by the game on every new
-   instance/round; games with `usesSeason: false` (Gold Mountain, Ghost Hunt) may ignore
-   `config.season`; a game with `usesDifficulty: false` (Mushroom Hunt) ignores `config.difficulty`.
-   A game with `usesRoundLength: false` ignores `config.durationSec`; Ghost Hunt clamps/falls back to
-   its own 1/2/4 min options (`resolveGhostDuration`).
+   instance/round; games with `usesSeason: false` (Gold Mountain, Ghost Hunt, Fishing Rods) may
+   ignore `config.season`; games with `usesDifficulty: false` (Mushroom Hunt, Fishing Rods) ignore
+   `config.difficulty`. Games with `usesRoundLength: false` ignore `config.durationSec`; Ghost Hunt
+   clamps/falls back to its own 1/2/4 min options (`resolveGhostDuration`). A game with
+   `usesTimer: false` (Fishing Rods) has no engine HUD clock: it keeps any in-scene timers itself and
+   reports `timeLeftMs: 0` in `HudState`.
    Only the two active heroes (`leftHero`, `rightHero`) play; the other four are
    inactive, receive no input and must stay zeroed. Weapons/abilities stay tied to hero identity
    (platformer: Mario Sword, Luigi Power Glove, Peach Heart Wand ranged projectile, Daisy Flower
@@ -446,7 +498,11 @@ results --Change Settings--------------------------> lobby
    engine only renders; it never advances or freezes the clock.
    - `timeLeftMs`: milliseconds remaining. Formatted as `mm:ss` rounding **up** (`formatTime`), so
      `120000` shows `02:00` and the last second shows `00:01`. At `<= 10000` and `> 0` the timer
-     gets the urgent red style. Negative/NaN values display `00:00`.
+     gets the urgent red style. Negative/NaN values display `00:00`. **When the game sets
+     `usesTimer: false` (E7)** the engine hides the HUD timer instead, ignores `timeLeftMs` entirely
+     for display/urgency (the field is still present in `HudState`; Fishing Rods sends `0`), and
+     leaves the center Pause/Quit controls centered. The timer is restored automatically when
+     switching to any game with `usesTimer` true (or omitted).
    - `score`: non-negative integers keyed by all six `PlayerId`s; the HUD reads only the two active
      heroes, showing `leftHero` on the left P1 panel and `rightHero` on the right P2 panel (bound at
      match start from the roster; inactive keys are ignored).
@@ -454,8 +510,9 @@ results --Change Settings--------------------------> lobby
      the rest empty (`♡`). Values are clamped/floored by the engine. The HUD also shows `hp/maxHp`
      text and an accessible `"<Name> HP: <hp> of <maxHp>"` label. Use whole hearts (e.g. 3, 5);
      `hp = 0` with `maxHp > 0` renders all empty hearts. `maxHp = 0` renders a dash.
-   - Before the first `updateHud`, the HUD shows the configured round length, score `0` and a dash
-     for HP. Call `updateHud` once from `create()` with the initial state.
+   - Before the first `updateHud`, the HUD shows the configured round length (unless the game has
+     `usesTimer: false`, in which case the timer stays hidden), score `0` and a dash for HP. Call
+     `updateHud` once from `create()` with the initial state.
    - HUD stays visible and last values remain while paused. Updates pushed after `finish()` or from
      a destroyed instance are ignored.
 
@@ -494,12 +551,12 @@ results --Change Settings--------------------------> lobby
    - `destroy()` — called on Quit, End Round, results, Play Again and engine teardown/HMR. Release
      everything: `game.destroy(true)`, all listeners, timers, tweens, audio, object URLs and any DOM
      you added. It must be safe to call more than once. After it returns, `ctx.mount` must be reusable
-     for a new Phaser game immediately (Play Again creates a new instance right after). All five
+     for a new Phaser game immediately (Play Again creates a new instance right after). All six
      current games also compensate for a Phaser 3.90 leak in `destroy()` (remove Phaser's `document`
      `visibilitychange` listener and restore the `window.onblur`/`onfocus` handlers it overwrote; see
-     `docs/PLATFORMER.md`, `docs/LITTLE_HOUSES.md`, `docs/GOLD_MOUNTAIN.md`, `docs/MUSHROOM_HUNT.md`
-     and `docs/GHOST_HUNT.md`). All five also show a mount-local boot-failure card and cache-bust
-     retry a failed scene chunk on the next Start.
+     `docs/PLATFORMER.md`, `docs/LITTLE_HOUSES.md`, `docs/GOLD_MOUNTAIN.md`, `docs/MUSHROOM_HUNT.md`,
+     `docs/GHOST_HUNT.md` and `docs/FISHING_RODS.md`). All six also show a mount-local boot-failure
+     card and cache-bust retry a failed scene chunk on the next Start.
    - If `create()` throws, the engine logs the error, cleans `ctx.mount` and returns to the lobby
      with an inline error. Attach global listeners late or clean them up on failure.
    - `updateHud`/`finish` passed to an old instance are token-guarded; stale async callbacks from a
@@ -512,9 +569,9 @@ results --Change Settings--------------------------> lobby
   Any keydown carrying `ctrlKey`, `metaKey` or `altKey` is ignored by the engine, so modified chords
   such as **Ctrl+P never pause**; plain `P` / `Esc` pauses and resumes (and the HUD PAUSE button
   always works). Other keys are not consumed by the engine, except the scroll guard below.
-- **Right-side attack is `Numpad0`** (numpad zero; displayed as `Num 0`). `Ctrl`, `/`, `P` and `Esc`
-  are not mapped; Ctrl is no longer a gameplay key, so no Ctrl chord handling or `Ctrl+P` suppression
-  exists anywhere in the shell or the game.
+- **Right-side attack/action is `Numpad0`** (numpad zero; displayed as `Num 0`; Pick Rod in Fishing
+  Rods). `Ctrl`, `/`, `P` and `Esc` are not mapped; Ctrl is no longer a gameplay key, so no Ctrl chord
+  handling or `Ctrl+P` suppression exists anywhere in the shell or the game.
 - **Leave-page guard:** the engine keeps a generic `beforeunload` prompt (bound in `bindEvents`,
   removed in `destroy()`): while phase is `playing` or `paused` it calls `preventDefault()` and sets
   `returnValue = ''`, which triggers the browser's leave-page confirmation. In lobby/results it does
@@ -523,7 +580,7 @@ results --Change Settings--------------------------> lobby
 - While playing (not paused), the engine calls `preventDefault()` on scroll keys: Space, Arrow keys,
   PageUp, PageDown, Home, End — unless the event target is inside a `button`, `input`, `select`,
   `textarea`, `a` or `[contenteditable="true"]` (so keyboard users can still operate HUD buttons).
-  Games must preventDefault every key they map in their own input handling. All five current games use
+  Games must preventDefault every key they map in their own input handling. All six current games use
   capture-phase `window` handlers that ignore events carrying `ctrlKey`, `metaKey` or `altKey` (so
   browser shortcuts such as `Ctrl+P` behave normally), then preventDefault only their mapped codes while
   the scene is active (nothing is prevented while paused; the overlay keeps normal keys). The platformer
@@ -537,8 +594,11 @@ results --Change Settings--------------------------> lobby
   queued presses processed once per frame left-before-right); Ghost Hunt maps eight for 4-directional
   movement + 8-direction aim (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `ArrowUp`, `ArrowLeft`, `ArrowDown`,
   `ArrowRight`; held diagonals aim diagonally; `KeyF` and `Numpad0` are unused/ignored, no jump/attack,
-  no numpad needed). `sideKeys` only changes lobby labels; each game's real key handling stays in its
-  own scene.
+  no numpad needed); Fishing Rods maps ten for 4-directional pier movement + edge-triggered Pick Rod
+  (`KeyW`, `KeyA`, `KeyS`, `KeyD`, `KeyF`, `ArrowUp`, `ArrowLeft`, `ArrowDown`, `ArrowRight`,
+  `Numpad0`; P1 `W A S D` + `F`, P2 arrows + `Num 0`; fresh keydowns only, repeats ignored, queued
+  presses processed left-before-right; P2 needs a numpad, no jump/attack/combat). `sideKeys` only
+  changes lobby labels; each game's real key handling stays in its own scene.
 - **Phaser keyboard caveat:** Phaser's keyboard plugin ignores events that are already
   `defaultPrevented`, so engine-prevented Arrow/Space keydowns never reach Phaser key objects. A
   Phaser game that needs those keys must either:
@@ -575,7 +635,8 @@ for the active roster (`config.leftHero` / `config.rightHero`):
   no jump row simply sets `jump: ''` in its hero `controls` (and optionally `jump: ''` in `sideKeys`).
 - `action` labels: short Title Case verb/noun tied to the hero (`Move`, `Jump`, then `Sword`,
   `Power Glove`, `Heart Wand`, `Flower Hammer`, `Fire Flower`, `Racket`; Little Houses `Knock / Swat`;
-  Gold Mountain `Drive`; Mushroom Hunt `Move`/`Knock`; Ghost Hunt `Move` with only the Move row shown).
+  Gold Mountain `Drive`; Mushroom Hunt `Move`/`Knock`; Ghost Hunt `Move` with only the Move row shown;
+  Fishing Rods `Move`/`Pick Rod` with two rows per side).
   Keys are never embedded in `controls`; they come from
   `getGameSideKeys(sideKeys)` (default: `A / D`, `W`, `F` left; `← / →`, `↑`, `Num 0` right).
 - Changing either hero re-renders both cards, so action labels always pair with the keys of that
@@ -715,6 +776,36 @@ P2 right keys: ← ↑ ↓ → · P2 gets the other hero.`; results kicker is `R
 <DIFFICULTY>` (e.g. `ROUND COMPLETE · 4 MIN · HARD`, no season); winner derived from catch points
 (no `trustWinner`).
 
+Example for a game that hides every setting and the HUD timer, has no difficulty hints, and trusts
+its own winner (Fishing Rods):
+
+```ts
+usesRoundLength: false,
+usesDifficulty: false,
+usesSeason: false,
+usesTimer: false,
+trustWinner: true,
+sideKeys: {
+  left: { move: 'W A S D', jump: '', attack: 'F' },
+  right: { move: '← ↑ ↓ →', jump: '', attack: 'Num 0' },
+},
+controls: {
+  mario: { move: 'Move', jump: '', attack: 'Pick Rod' },
+  luigi: { move: 'Move', jump: '', attack: 'Pick Rod' },
+  peach: { move: 'Move', jump: '', attack: 'Pick Rod' },
+  daisy: { move: 'Move', jump: '', attack: 'Pick Rod' },
+  bowser: { move: 'Move', jump: '', attack: 'Pick Rod' },
+  waluigi: { move: 'Move', jump: '', attack: 'Pick Rod' },
+},
+```
+
+Lobby result: ROUND LENGTH, DIFFICULTY and SEASON all hidden (only the hero rows and Start remain);
+the HUD timer is hidden and Pause/Quit stay centered; cards show two rows per side — P1 `W A S D`
+Move + `F` Pick Rod, P2 `← ↑ ↓ →` Move + `Num 0` Pick Rod; hint `P1 left keys: W A S D + F · P2
+right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.`; results kicker is the bare `ROUND COMPLETE`;
+the declared winner is preserved by `trustWinner: true` (the dry angler can win with fewer points).
+No `roundLengthOptions` or `difficultyHints` are declared.
+
 ## Registry
 
 `src/engine/registry.ts` exports `MinigameRegistry` (`register`, `has`, `get`, `list`) and the app
@@ -722,7 +813,8 @@ singleton `registry`. `register` throws on empty ids and duplicate ids; `list()`
 registration order. `registry` currently registers `platformerGame` (`src/games/platformer/index.ts`)
 first, `littleHousesGame` (`src/games/little-houses/index.ts`) second, `goldMountainGame`
 (`src/games/gold-mountain/index.ts`) third, `mushroomHuntGame` (`src/games/mushroom-hunt/index.ts`)
-fourth and `ghostHuntGame` (`src/games/ghost-hunt/index.ts`) fifth. Adding a game: create
+fourth, `ghostHuntGame` (`src/games/ghost-hunt/index.ts`) fifth and `fishingRodsGame`
+(`src/games/fishing-rods/index.ts`) sixth. Adding a game: create
 `src/games/<new-id>/index.ts` exporting a `MinigameDefinition` (Node-import-safe; lazy-load Phaser and
 the scene inside `create()`), import it in `src/engine/registry.ts` and call
 `registry.register(newGame)` once. No engine changes needed; the lobby lists games in registration
@@ -735,26 +827,33 @@ each game's allowed choice in `savedDurations` for the page session, and falls b
 `resolveDurationForGame` (prefers 120) when a duration is unsupported without saving that fallback; set
 `usesSeason: false` to hide the lobby SEASON field and omit the season from the kicker; set
 `usesDifficulty: false` to hide the lobby DIFFICULTY field and omit the difficulty from the
-kicker (any combination may be used); set `trustWinner: true` to keep a valid active-hero or `'draw'`
-winner passed to `finish()` instead of recomputing from points; set `difficultyHints` to override the
+kicker (any combination may be used); set `usesTimer: false` to hide the HUD timer and ignore
+`HudState.timeLeftMs` (Fishing Rods must then provide its own in-scene timers and report `0`); set
+`trustWinner: true` to keep a valid active-hero or `'draw'` winner passed to `finish()` instead of
+recomputing from points; set `difficultyHints` to override the
 short lobby hint per difficulty (`{ easy: '...', normal: '...', hard: '...' }`, missing entries fall
 back to `DIFFICULTY_OPTIONS`); set `sideKeys` to override lobby key labels per side (merged over
 `SIDE_KEYS`; `''` hides that row); set hero `controls` action labels to `''` to hide a row (e.g.
 `jump: ''`). The game still owns its actual keyboard handling and ignores unused
 `config.durationSec`/`config.season`/`config.difficulty` when it opts out. `MatchConfig` and
 `ctx.config` are unchanged (all fields are still present and valid, with `durationSec` always one of
-`60 | 120 | 240 | 300`).
+`60 | 120 | 240 | 300`). Fishing Rods is the reference for hiding all three settings plus the timer
+(`usesRoundLength/Difficulty/Season/Timer: false`, `trustWinner: true`, no `roundLengthOptions` or
+`difficultyHints`).
 
 ## Test / debug hooks
 
-- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **420 tests** today —
-  42 config + 24 registry (engine 66), 98 platformer rules (`platformer/rules.test.ts`), 50 Little
+- `npm test` runs Vitest in `node` environment over `src/**/*.test.ts` (no DOM): **471 tests** today —
+  44 config + 28 registry (engine 72), 98 platformer rules (`platformer/rules.test.ts`), 50 Little
   Houses rules (`little-houses/rules.test.ts`), 91 Gold Mountain rules
-  (`gold-mountain/rules.test.ts`), 57 Mushroom Hunt rules (`mushroom-hunt/rules.test.ts`) and 58
-  Ghost Hunt rules (`ghost-hunt/rules.test.ts`). Pure gameplay helpers can be tested the same way.
-  Because `registry.test.ts` imports the registered game definitions (and asserts order
-  `['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']`), every game
-  `index.ts` must be Node-import-safe (no top-level `phaser`/DOM access).
+  (`gold-mountain/rules.test.ts`), 57 Mushroom Hunt rules (`mushroom-hunt/rules.test.ts`), 58 Ghost
+  Hunt rules (`ghost-hunt/rules.test.ts`) and 45 Fishing Rods rules
+  (`fishing-rods/rules.test.ts`). `config.test.ts` includes two E7 `gameUsesTimer` tests and
+  `registry.test.ts` covers Fishing Rods' all-false flags (including `usesTimer: false`), controls and
+  bare `ROUND COMPLETE` kicker while the other five keep the timer on. Pure gameplay helpers can be
+  tested the same way. Because `registry.test.ts` imports the registered game definitions (and asserts
+  order `['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt',
+  'fishing-rods']`), every game `index.ts` must be Node-import-safe (no top-level `phaser`/DOM access).
 - In dev builds only (`npm run dev`), `window.__minigameDebug` implements `EngineDebugApi`:
 
   ```ts
@@ -863,10 +962,35 @@ back to `DIFFICULTY_OPTIONS`); set `sideKeys` to override lobby key labels per s
   `nettingId`/`netHoldMs` (no late catch/stale net state; frozen alive ghosts get refreshed reveal
   flags with `netted=false`, so one within 80 px stays `close`/visible but un-netted). See
   `docs/GHOST_HUNT.md` for full shapes.
+- Fishing Rods exposes `window.__fishingRodsDebug` in dev builds only (gated by `import.meta.env.DEV`,
+  deleted on destroy): `snapshot()` (live state: `phase: 'intro' | 'pick' | 'fishing' | 'ending' |
+  'finished'`, `pickLeftMs` shared 15 s window while `pick` else null, `pickRound` (1-based),
+  `endingElapsedMs` while `ending` else null, `leftHero`/`rightHero`/`sides`/`heroControls`, 6-key
+  `scores`/`hp`/`maxHp` (active 5/5), `players` active two `{ id, side, tag, x, y, facing, score,
+  state: 'free' | 'picked' | 'fishing' | 'waiting' | 'thrown' | 'safe', heldRod, biteLeftMs }` (`null`
+  unless `fishing`), `rods` 8 × `{ id, number, color, x, y, standX, standY, state: 'stand' | 'held' |
+  'caught' | 'good' | 'evil', content: 'good' | 'evil', claimedBy }` (content exposed to QA only),
+  `rodsLeft`, `lastCatch` (`{ side, hero, rodNumber, content, points, atMs }` or null), `lastOutcome`
+  (`{ reasonKind: 'evil' | 'exhausted', winner, threwSides, points: { left, right }, reason, atMs }` or
+  null), `winner`, `constants` (`ROD_COUNT: 8`, `EVIL_RODS: 2`, `GOOD_RODS: 6`, `BITE_MIN_MS: 900`,
+  `BITE_MAX_MS: 1800`, `AUTO_PICK_MS: 15000`, `GOOD_FISH_POINTS: 1`, `PICK_RADIUS: 56`,
+  `PLAYER_SPEED: 225`, `INTRO_MS: 1500`, `ENDING_MS: 2200`, `MAX_HP: 5`), `input`, `paused`/`ended`;
+  booting/destroyed snapshot is `{ phase: 'booting' | 'destroyed', paused, ended, leftHero,
+  rightHero, sides, roster, heroControls }`), `placePlayer(hero, x, y)` (free active hero only,
+  clamped to the pier via `clampToPier`), `pickRod(hero, rodNumber)` (real claim path: pick phase,
+  free angler, unclaimed rod 1..8, position-independent; starts fishing immediately when both now hold
+  rods), `setBiteLeft(hero, ms)` (fishing angler's bite countdown clamped 0..1800; 0 resolves next
+  frame; setting both to 0 in one JS turn resolves them in the same batch), `setPickTimeLeft(ms)`
+  (shared pick-window countdown clamped 0..15000 during `pick`; 0 triggers auto-pick next frame),
+  `setAutoPickLeft(hero, ms)` (compatibility alias for the same shared clock, only while `hero` is
+  free in `pick`; there are no per-player timers), and `setRodContent(rodNumber, 'good' | 'evil')`
+  (overwrites an unclaimed `stand` rod's hidden content during `intro`/`pick`). All return false on
+  invalid state/phase/hero/number and no-op after finish/destroy. See `docs/FISHING_RODS.md` for full
+  shapes.
 - None of the debug hooks (`__minigameDebug`, `__platformerDebug`, `__littleHousesDebug`,
-  `__goldMountainDebug`, `__mushroomHuntDebug`, `__ghostHuntDebug`) is installed in production builds (`vite build`); keep
-  new hooks dev-only, minimal, and cleaned up on destroy. `setEnemyFuse` and the other dev-hook
-  identifiers are absent from the production bundle.
+  `__goldMountainDebug`, `__mushroomHuntDebug`, `__ghostHuntDebug`, `__fishingRodsDebug`) is installed
+  in production builds (`vite build`); keep new hooks dev-only, minimal, and cleaned up on destroy.
+  `setEnemyFuse` and the other dev-hook identifiers are absent from the production bundle.
 
 ## Scripts
 
