@@ -13,6 +13,7 @@ import {
   getGameSideKeys,
   gameUsesRoundLength,
   gameUsesSeason,
+  gameUsesTimer,
   resolveDurationForGame,
 } from './config';
 import type { HeroControls, MinigameDefinition, PlayerId } from './types';
@@ -84,11 +85,12 @@ describe('six-hero roster', () => {
 });
 
 describe('app registry', () => {
-  it('registers platformer first (default), little-houses second, gold-mountain third, mushroom-hunt fourth and ghost-hunt fifth, with unique ids', () => {
+  it('registers platformer first (default), little-houses second, gold-mountain third, mushroom-hunt fourth, ghost-hunt fifth and fishing-rods sixth, with unique ids', () => {
     const list = registry.list();
-    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']);
+    expect(list.map((game) => game.id)).toEqual(['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt', 'fishing-rods']);
+    expect(list).toHaveLength(6);
     expect(new Set(list.map((game) => game.id)).size).toBe(list.length);
-    for (const id of ['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']) expect(registry.has(id)).toBe(true);
+    for (const id of ['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt', 'fishing-rods']) expect(registry.has(id)).toBe(true);
     for (const game of list) {
       expect(game.title.length).toBeGreaterThan(0);
       expect(game.tagline.length).toBeGreaterThan(0);
@@ -454,5 +456,104 @@ describe('app registry', () => {
     expect(buildResultsKicker(240, 'hard', 'autumn', true, false, true)).toBe('ROUND COMPLETE · 4 MIN · HARD');
     // Brawl keeps its all-on kicker with season.
     expect(buildResultsKicker(300, 'normal', 'spring', true, true, true)).toBe('ROUND COMPLETE · 5 MIN · NORMAL · SPRING');
+  });
+
+  it('registers Fishing Rods sixth with kid-friendly metadata: no round length, difficulty, season or timer, and a trusted winner', () => {
+    const game = registry.get('fishing-rods');
+    expect(game).toBeDefined();
+    if (!game) return;
+    expect(game.title).toBe('Fishing Rods');
+    expect(game.usesRoundLength).toBe(false);
+    expect(gameUsesRoundLength(game)).toBe(false);
+    expect(game.usesDifficulty).toBe(false);
+    expect(gameUsesDifficulty(game)).toBe(false);
+    expect(game.usesSeason).toBe(false);
+    expect(gameUsesSeason(game)).toBe(false);
+    expect(game.usesTimer).toBe(false);
+    expect(gameUsesTimer(game)).toBe(false);
+    expect(game.roundLengthOptions).toBeUndefined();
+    expect(game.difficultyHints).toBeUndefined();
+    expect(game.trustWinner).toBe(true);
+    // the other five games keep the HUD timer on
+    for (const id of ['platformer', 'little-houses', 'gold-mountain', 'mushroom-hunt', 'ghost-hunt']) {
+      expect(gameUsesTimer(registry.get(id))).toBe(true);
+    }
+    const tagline = game.tagline.toLowerCase();
+    for (const word of ['fishing rod', '15 seconds', 'good fish', 'point', 'evil spiky fish', 'splash', 'game over']) expect(tagline).toContain(word);
+    const description = game.description.toLowerCase();
+    for (const word of [
+      '8',
+      'fishing rods',
+      'good fish',
+      '+1 point',
+      'evil spiky fish',
+      'splash',
+      'game over',
+      '2 rods hide evil fish',
+      '6 hide good fish',
+      '15 seconds',
+      'both anglers pick',
+      'waits at the rail',
+      'new 15-second picking round',
+      'stay dry',
+      'fewer points',
+      'draw',
+    ]) {
+      expect(description).toContain(word);
+    }
+  });
+
+  it('gives Fishing Rods 4-way move side keys + Pick Rod action and Move / Pick Rod for all six heroes', () => {
+    const game = registry.get('fishing-rods')!;
+    expect(game.sideKeys).toEqual({
+      left: { move: 'W A S D', jump: '', attack: 'F' },
+      right: { move: '← ↑ ↓ →', jump: '', attack: 'Num 0' },
+    });
+    expect(Object.keys(game.controls).sort()).toEqual([...HEROES].sort());
+    for (const hero of HEROES) {
+      expect(game.controls[hero]).toEqual({ move: 'Move', jump: '', attack: 'Pick Rod' });
+    }
+    const keys = getGameSideKeys(game.sideKeys);
+    expect(keys.left).toEqual({ move: 'W A S D', jump: '', attack: 'F' });
+    expect(keys.right).toEqual({ move: '← ↑ ↓ →', jump: '', attack: 'Num 0' });
+    // SIDE_KEYS is never mutated by the override merge.
+    expect(SIDE_KEYS).toEqual({
+      left: { move: 'A / D', jump: 'W', attack: 'F' },
+      right: { move: '← / →', jump: '↑', attack: 'Num 0' },
+    });
+  });
+
+  it('renders two lobby rows per active Fishing Rods hero (Move + Pick Rod, no Jump) with a hint', () => {
+    const game = registry.get('fishing-rods')!;
+    const keys = getGameSideKeys(game.sideKeys);
+    for (const hero of HEROES) {
+      expect(getControlRows(keys.left, game.controls[hero])).toEqual([
+        { slot: 'move', keys: 'W A S D', action: 'Move' },
+        { slot: 'attack', keys: 'F', action: 'Pick Rod' },
+      ]);
+      expect(getControlRows(keys.right, game.controls[hero])).toEqual([
+        { slot: 'move', keys: '← ↑ ↓ →', action: 'Move' },
+        { slot: 'attack', keys: 'Num 0', action: 'Pick Rod' },
+      ]);
+    }
+    expect(getControlRows(SIDE_KEYS.left, game.controls.bowser)).toEqual([
+      { slot: 'move', keys: 'A / D', action: 'Move' },
+      { slot: 'attack', keys: 'F', action: 'Pick Rod' },
+    ]);
+    expect(buildControlsHint(keys, game.controls.bowser, game.controls.waluigi)).toBe(
+      'P1 left keys: W A S D + F · P2 right keys: ← ↑ ↓ → + Num 0 · P2 gets the other hero.',
+    );
+  });
+
+  it('builds a bare ROUND COMPLETE kicker for Fishing Rods (duration, difficulty and season all hidden)', () => {
+    const game = registry.get('fishing-rods')!;
+    const kicker = (d: 60 | 120 | 240 | 300, diff: 'easy' | 'normal' | 'hard', season: 'spring' | 'winter' | 'random') =>
+      buildResultsKicker(d, diff, season, gameUsesRoundLength(game), gameUsesSeason(game), gameUsesDifficulty(game));
+    expect(kicker(120, 'normal', 'random')).toBe('ROUND COMPLETE');
+    expect(kicker(300, 'hard', 'spring')).toBe('ROUND COMPLETE');
+    expect(kicker(60, 'easy', 'winter')).toBe('ROUND COMPLETE');
+    // lobby duration radios fall back to the default list without error
+    expect(getDurationOptions(game).map((o) => o.value)).toEqual([60, 120, 300]);
+    expect(resolveDurationForGame(300, game)).toBe(300);
   });
 });
